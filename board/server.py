@@ -25,6 +25,7 @@ from paths import DATA, WEB
 
 PAGES = {'/': 'index.html', '/manipulation': 'manipulation.html', '/calibration': 'calibration.html', '/modes': 'modes.html'}
 SCRIPTS = {'home_ui.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
+STYLES = {'theme.css'}
 MESHES = {'base_link.STL', 'link1.STL', 'link2.STL', 'link3.STL', 'link4.STL', 'link5.STL'}
 
 
@@ -130,6 +131,8 @@ def demo_handler(demo):
                     self.reply(200, 'text/html; charset=utf-8', (WEB / PAGES[path]).read_bytes())
                 elif path.lstrip('/') in SCRIPTS:
                     self.reply(200, 'text/javascript; charset=utf-8', (WEB / path.lstrip('/')).read_bytes())
+                elif path.lstrip('/') in STYLES:
+                    self.reply(200, 'text/css; charset=utf-8', (WEB / path.lstrip('/')).read_bytes())
                 elif path in routes:
                     self.send_json(200, routes[path]())
                 elif path == '/api/v1/frame.jpg':

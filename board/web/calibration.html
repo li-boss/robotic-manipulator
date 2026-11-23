@@ -1,10 +1,18 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>相机标定</title><style>
-*{box-sizing:border-box}body{margin:0;background:#101923;color:#eaf1f8;font:15px/1.6 system-ui,sans-serif}main{max-width:1280px;margin:24px auto;padding:0 20px}h1{margin:0;font-size:28px}h2{font-size:20px}a{color:#97c7ff}header{display:flex;align-items:center;justify-content:space-between;gap:16px}.panel{background:#182534;border:1px solid #344b63;border-radius:12px;padding:20px;margin:18px 0}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:20px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;margin:10px 0}button,input,select{font:inherit;border-radius:6px}button{padding:10px 16px;border:0;background:#397bd0;color:white;cursor:pointer;margin:5px 5px 5px 0}button.secondary{background:#344b63}button:disabled{opacity:.45;cursor:default}input,select{width:100%;padding:8px;background:#101923;color:#eaf1f8;border:1px solid #49607a}input[type=checkbox]{width:auto}.muted{color:#acbfd3}.hint{border-left:3px solid #70dcb0;padding-left:12px;white-space:pre-wrap}#cNotice{white-space:pre-wrap;color:#ffcf85}#cCamera,canvas{width:100%;background:#09121c;border-radius:8px}canvas{cursor:crosshair;touch-action:none}table{width:100%;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid #344b63;text-align:left;font-size:13px}.scroll{overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:350px;overflow:auto;font-size:13px}[hidden]{display:none!important}@media(max-width:850px){.grid{grid-template-columns:1fr}}
-#cJointTable{min-width:510px}#cJointTable td,#cJointTable th{padding:6px 4px}#cJointTable input{min-width:68px;padding:6px}#cJointTable button{padding:7px 9px;margin:0}#cJointTable small{display:block}#cManualStatus{white-space:pre-wrap;color:#ffcf85}#cManualPanel{border-bottom:1px solid #344b63;padding-bottom:14px;margin-bottom:18px}
-</style></head><body><main>
-<header><h1>相机标定</h1><nav><a href="/manipulation">返回框选抓放</a> · <a href="/">手动调整</a></nav></header>
+<title>相机标定</title><link rel="stylesheet" href="/theme.css"><style>
+.grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px}.grid>.panel{margin:0}.fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}label{margin:10px 0}
+.hint{white-space:pre-wrap}#cNotice{white-space:pre-wrap;color:var(--warn-text)}#cCamera,canvas{width:100%;background:var(--screen);border-radius:10px}canvas{cursor:crosshair;touch-action:none}td,th{font-size:13px}.scroll{overflow:auto}pre{overflow-wrap:anywhere;max-height:350px;overflow:auto;font-size:13px}
+@media(max-width:850px){.grid{grid-template-columns:minmax(0,1fr)}}
+#cJointTable{min-width:510px}#cJointTable td,#cJointTable th{padding:6px 4px}#cJointTable input{min-width:68px;padding:6px}#cJointTable button{padding:7px 9px;margin:0}#cJointTable small{display:block}#cManualStatus{white-space:pre-wrap;color:var(--warn-text)}#cManualPanel{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:18px}
+</style></head><body>
+<nav class="rail" aria-label="页面"><a class="logo" href="/" aria-label="控制台首页"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 20h8M9 20v-5l5-6 4 3"/><circle cx="9" cy="15" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg></a>
+<a class="navbtn" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-5v-5h-4v5H5a1 1 0 0 1-1-1z"/></svg>首页</a>
+<a class="navbtn" href="/manipulation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>抓放</a>
+<a class="navbtn" href="/modes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/></svg>模式</a>
+<a class="navbtn" href="/calibration" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/></svg>标定</a></nav>
+<main>
+<header class="topbar"><h1>相机标定</h1><nav><a href="/manipulation">返回框选抓放</a> · <a href="/">手动调整</a></nav></header>
 <p class="muted">准备标定板 → 镜头标定 → 随臂标定 → 独立位置检查。采集和计算不运动；关节区的回车或“确定”会执行该次明确调整。</p>
 <p id="cConnection">正在连接…</p><p id="cNotice" role="status"></p>
 <section class="panel"><h2>1．选择阶段与资料批次</h2>
