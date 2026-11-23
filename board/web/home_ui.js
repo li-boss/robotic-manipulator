@@ -24,7 +24,8 @@ function disable(){const d=locked();for(const n of document.querySelectorAll('#j
 function render(state){controlState=state;el('armMode').textContent=state.mode==='real'?(state.hardware_ready?'实机 · 确定即执行':'实机 · 未就绪（hardware_ready=false）'):'模拟 · 不驱动设备';
  for(let i=1;i<=6;i++){const cells=el('jointRows').children[i-1].children,row=state.joints.find(r=>r.id===i),b=state.joint_limits[String(i)];cells[1].textContent=row?(row.read_ok?row.angle+'°':row.error):'未读取';cells[2].textContent=state.commanded[String(i)]??'—';el('range'+i).textContent=b?b.join('～')+'°':'未配置';if(b){el('angle'+i).min=b[0];el('angle'+i).max=b[1];}}
  const j=state.job;el('armJob').textContent=j?((j.status==='running'?'正在执行':j.status==='completed'?'已完成':j.status==='failed'?'执行失败':j.status==='stopped'?'已停止':'结果待核对')+'：'+(j.error||j.message||'请看现场结果')):'';
- renderStates(state);danceStates(state);disable();}
+ renderStates(state);danceStates(state);disable();
+ try{window.homeDash?.(state);}catch(e){/* 仪表只做显示，出错不影响控制区 */}}
 async function refresh(){render(await api('/control/status'));}
 async function guarded(fn,notice){if(locked())return;pending=true;disable();try{return await fn();}catch(e){recovering=true;el(notice).textContent='请求结果待核对：'+e.message+'。不重发，正在查询状态。';}finally{try{await refresh();}catch(e){recovering=true;}pending=false;disable();}}
 el('readJoints').onclick=()=>guarded(async()=>{const r=await post('/control/read');el('armAudit').textContent=JSON.stringify(r.audit,null,2);el('armNotice').textContent=r.status.mode==='real'?'读取完成，未运动':'模拟读数';},'armNotice');

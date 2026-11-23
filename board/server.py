@@ -24,7 +24,7 @@ from nine_point_source import NinePointSource
 from paths import DATA, WEB
 
 PAGES = {'/': 'index.html', '/manipulation': 'manipulation.html', '/calibration': 'calibration.html', '/modes': 'modes.html'}
-SCRIPTS = {'home_ui.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
+SCRIPTS = {'home_ui.js', 'home_dash.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
 STYLES = {'theme.css'}
 MESHES = {'base_link.STL', 'link1.STL', 'link2.STL', 'link3.STL', 'link4.STL', 'link5.STL'}
 

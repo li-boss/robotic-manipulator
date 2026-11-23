@@ -1,10 +1,21 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>机械臂控制台</title><link rel="stylesheet" href="/theme.css"><style>
-.grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;margin:16px 0}.grid>.panel{margin:0}
-.nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}.nav a{display:block;background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:14px 16px;text-decoration:none;color:var(--fg);box-shadow:inset 0 1px 0 var(--rim),0 14px 30px -20px var(--shadow)}.nav a:hover{background:var(--raised)}.nav a strong{display:block;font-size:16px}.nav a span{color:var(--muted);font-size:13px}
+main{max-width:1600px}
+.dash{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr) minmax(0,390px);gap:16px;align-items:start;margin-top:16px}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}.col>.panel{margin:0}
 .view{aspect-ratio:4/3;max-width:100%;background:var(--screen);color:#cfd3db;display:grid;place-items:center;overflow:hidden;border-radius:12px}.view img{width:100%;height:100%;object-fit:contain}
 #armNotice,#stateNotice,#danceNotice{color:var(--warn-text)}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}.cards .panel{padding:12px}
-#jointRows small{display:block;color:var(--faint);font-size:12px}#jointRows td{font-variant-numeric:tabular-nums}
-@media(max-width:860px){.grid,.nav{grid-template-columns:minmax(0,1fr)}}
+#jointRows small{display:block;color:var(--faint);font-size:12px}#jointRows td{font-variant-numeric:tabular-nums;padding:6px 4px}#jointRows button{margin:0;padding:7px 10px}#jointPanel th{padding:6px 4px}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto}
+.log li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px;font-size:13px;padding:7px 10px;border-radius:10px;background:var(--well)}
+.log li.empty{display:block;color:var(--muted)}
+.log time{font:11.5px var(--mono);color:var(--faint);grid-row:span 2;padding-top:2px}
+.log .k{display:flex;align-items:center;gap:6px;font-weight:500}.log .k::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--sev,var(--faint))}
+.log .d{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.sev-ok{--sev:var(--ok)}.sev-warn{--sev:var(--motion)}.sev-err{--sev:var(--danger)}.sev-info{--sev:var(--sim)}
+#angleChart{width:100%;height:180px;display:block}.keys{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin-top:6px}.keys i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:3px}.keys .dot{width:8px;height:8px;border-radius:50%;background:#fff;border:2px solid var(--muted);vertical-align:-1px}
+.note{font-size:12.5px;color:var(--faint);margin:8px 0 0}
+@media(max-width:1250px){.dash{grid-template-columns:minmax(0,1fr) minmax(0,390px)}.dash>.left{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:860px){.dash,.dash>.left{grid-template-columns:minmax(0,1fr)}}
 </style><body>
 <nav class="rail" aria-label="页面"><a class="logo" href="/" aria-label="控制台首页"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 20h8M9 20v-5l5-6 4 3"/><circle cx="9" cy="15" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg></a>
 <a class="navbtn" href="/" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-5v-5h-4v5H5a1 1 0 0 1-1-1z"/></svg>首页</a>
@@ -14,20 +25,16 @@
 <main>
 <header class="topbar"><h1>机械臂控制台</h1><span class="pill" id="armMode">连接中</span></header>
 <p class="muted">网页上的“确定”、姿态按钮、“开始跳舞”、抓放“确认执行”和模式“开启”会让机械臂运动；网页不是硬件急停，已发出的指令无法撤回。</p>
-<nav class="nav">
- <a href="/manipulation"><strong>框选抓放</strong><span>冻结画面 → 人工框选方块 → 生成计划 → 确认执行</span></a>
- <a href="/modes"><strong>识别模式</strong><span>方块识别自动抓取 / 表情手势跳舞（电脑端模型驱动）</span></a>
- <a href="/calibration"><strong>相机标定</strong><span>ChArUco 内参与随臂手眼标定、独立位置检查</span></a>
-</nav>
-<div class="grid">
+<div class="dash">
+<div class="col left">
 <section class="panel"><h2>实时画面 <small class="muted" id="cameraState">连接中</small></h2><div class="view"><img id="video" alt="实时画面" hidden><span id="cameraError">正在连接摄像头</span></div></section>
-<section class="panel"><h2>单关节调整</h2>
-<p class="muted">输入目标角度后回车或点该行“确定”即执行一次。一次只动一个关节，不要求先读取角度。</p>
-<button id="readJoints">读取六关节角度（不运动）</button>
-<table><thead><tr><th>关节</th><th>读数</th><th>已发送</th><th>范围 / 目标°</th><th></th></tr></thead><tbody id="jointRows"></tbody></table>
-<label>本次运动时间（500～10000 毫秒）<input id="motionTime" type="number" min="500" max="10000" step="1" value="1500"></label>
-<p id="armNotice" role="status"></p><p id="armJob" class="muted"></p></section>
+<section class="panel"><h2>任务记录 <small>本页打开后</small></h2><ul class="log" id="taskLog"><li class="empty">还没有任务记录。运动开始、完成、失败或停止时，这里按时间列出。</li></ul>
+<p class="note">记录来自控制状态，刷新页面后清空；完整记录见底部审计。</p></section>
 </div>
+<div class="col">
+<section class="panel" id="chartPanel"><h2>已发送目标 <small>最近 2 分钟</small></h2>
+<svg id="angleChart" role="img" aria-label="六关节已发送目标随时间变化"></svg><div class="keys" id="chartKeys"></div>
+<p class="note">曲线是网页已下发的目标角，不是实测轨迹；白点是读到的真实角度，只在读取时更新。</p></section>
 <section class="panel" id="statePanel"><h2>姿态按钮（一键依次到位）</h2>
 <p class="muted">填写六个目标与执行顺序，分析后保存。保存不运动；点击卡片上的执行按钮即确认本次六步调整。跳舞模式的起始姿态也从这里选。</p>
 <div class="cards" id="stateButtons"></div>
@@ -39,11 +46,21 @@
 <button id="stateCopyTargets">填入六个已发送目标</button><button id="stateAnalyze">分析参数（不运动）</button><button id="stateSave" disabled>保存为按钮（不运动）</button><button id="stateNew">新建另一个</button>
 <pre id="stateAnalysis"></pre></details>
 <p id="stateNotice" role="status"></p></section>
-<section class="panel" id="dancePanel" style="margin-top:20px"><h2>跳舞预设</h2>
+<section class="panel" id="dancePanel"><h2>跳舞预设</h2>
 <p class="muted">先选起始姿态（姿态按钮）。每张卡片列出本次全部关节目标与每拍用时；点击“开始跳舞”即确认执行这一套。先回到起始姿态（已到位就跳过、马上开跳；需要移动时所有关节同时在300 ms内到位，读数不全或模型检查不通过则不运动），再按拍同批下发，运动中不回读。“停止后续”只停止还没发出的拍子，已发出的指令无法撤回，不是急停。</p>
 <label>起始姿态<select id="danceState"></select></label>
 <div class="cards" id="danceCards"></div>
 <button id="danceStop" hidden>停止后续拍子</button>
 <p id="danceNotice" role="status"></p></section>
-<details class="panel" style="margin-top:20px"><summary>最近一次审计记录</summary><pre id="armAudit"></pre></details>
-</main><script src="/home_ui.js"></script></body></html>
+</div>
+<div class="col">
+<section class="panel" id="jointPanel"><h2>单关节调整</h2>
+<p class="muted">输入目标角度后回车或点该行“确定”即执行一次。一次只动一个关节，不要求先读取角度。</p>
+<button id="readJoints">读取六关节角度（不运动）</button>
+<table><thead><tr><th>关节</th><th>读数</th><th>已发送</th><th>范围 / 目标°</th><th></th></tr></thead><tbody id="jointRows"></tbody></table>
+<label>本次运动时间（500～10000 毫秒）<input id="motionTime" type="number" min="500" max="10000" step="1" value="1500"></label>
+<p id="armNotice" role="status"></p><p id="armJob" class="muted"></p></section>
+</div>
+</div>
+<details class="panel"><summary>最近一次审计记录</summary><pre id="armAudit"></pre></details>
+</main><script src="/home_dash.js"></script><script src="/home_ui.js"></script></body></html>
