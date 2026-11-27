@@ -21,12 +21,14 @@ from manipulation_task import Manipulation
 from manipulation_geometry import ASSETS
 from modes import Modes
 from nine_point_source import NinePointSource
-from paths import DATA, WEB
+from paths import DATA, MODELS, WEB
 
-PAGES = {'/': 'index.html', '/manipulation': 'manipulation.html', '/calibration': 'calibration.html', '/modes': 'modes.html'}
-SCRIPTS = {'home_ui.js', 'home_dash.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
+PAGES = {'/': 'index.html', '/manipulation': 'manipulation.html', '/calibration': 'calibration.html', '/modes': 'modes.html',
+         '/app': 'app.html'}
+SCRIPTS = {'home_ui.js', 'home_dash.js', 'app_ui.js', 'arm3d.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
 STYLES = {'theme.css'}
 MESHES = {'base_link.STL', 'link1.STL', 'link2.STL', 'link3.STL', 'link4.STL', 'link5.STL'}
+DISPLAY_MESHES = MODELS / 'display'   # 应用页 3D 显示用的简化外形；不参与碰撞或运动计算
 
 
 class Demo:
@@ -42,6 +44,27 @@ class Demo:
         self.modes = Modes(self)
 
 
+def app_model(demo):
+    """应用页 3D 显示所需的关节几何（只读，不读取舵机、不运动）。与抓放规划使用同一份 URDF 与舵机零点/方向。"""
+    # 只取显示需要的关节几何与舵机零点/方向；不构造完整规划模型，因此不要求碰撞包络等运动参数。
+    import xml.etree.ElementTree as ET
+    from robot_model import MODEL, array, transform
+    model = demo.manipulation.load()['model']
+    zero = array(model['servo_zero_deg'], (5,), '舵机零点')
+    sign = array(model['servo_sign'], (5,), '舵机方向')
+    xml, joints = ET.fromstring(MODEL.read_bytes()), []
+    for i in range(1, 6):
+        j = xml.find(f"joint[@name='joint{i}']")
+        vector = lambda s: [float(v) for v in s.split()]
+        origin = j.find('origin')
+        joints.append(dict(origin=transform(vector(origin.get('xyz')), vector(origin.get('rpy'))).tolist(),
+                           axis=vector(j.find('axis').get('xyz'))))
+    meshes = json.loads((DISPLAY_MESHES / 'manifest.json').read_text(encoding='utf-8'))['meshes']
+    return dict(joints=joints, servo_zero_deg=zero.tolist(), servo_sign=sign.tolist(),
+                meshes=[dict(file=m['file'], url='/app/meshes/' + m['file']) for m in meshes],
+                note='简化外形，仅供显示；姿态按已发送目标或最近读数计算，不代表实机已验证')
+
+
 def demo_handler(demo):
     base = handler_for(demo.camera)
     calibration = demo.manipulation.calibration
@@ -54,6 +77,7 @@ def demo_handler(demo):
             '/calibration/status': lambda: calibration.status(),
             '/calibration/export': lambda: calibration.export(),
             '/modes/status': lambda: demo.modes.status(),
+            '/app/model': lambda: app_model(demo),
             # 电脑端只读接口
             '/api/v1/health': lambda: demo.modes.api_health(),
             '/api/v1/mode': lambda: demo.modes.api_mode(),
@@ -145,6 +169,11 @@ def demo_handler(demo):
                     from manipulation_geometry import robot_description
                     self.reply(200, 'application/xml; charset=utf-8',
                                robot_description(demo.manipulation.load(), demo.control.config()))
+                elif path.startswith('/app/meshes/'):
+                    name = path.rsplit('/', 1)[-1]
+                    if name not in MESHES:
+                        raise ValueError('无效模型资源名称')
+                    self.reply(200, 'application/octet-stream', (DISPLAY_MESHES / name).read_bytes())
                 elif path.startswith(('/manipulation/assets/', '/manipulation/meshes/')):
                     name = path.rsplit('/', 1)[-1]
                     if name not in MESHES:

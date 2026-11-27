@@ -1,0 +1,47 @@
+{
+  "note": "仅用于网页 3D 显示的简化外形；碰撞、逆解与运动检查不使用这些文件。",
+  "meshes": [
+    {
+      "file": "base_link.STL",
+      "triangles": 5998,
+      "source_triangles": 140800,
+      "source_sha256": "a3d836d52c0f594cb231baf04f0f962016688395f4d9f003324015811340440d",
+      "sha256": "1f3955643b8bf47191c5c47b3fe1684b2de7ef061c6ec86a1e3e47331f5fe324"
+    },
+    {
+      "file": "link1.STL",
+      "triangles": 6000,
+      "source_triangles": 169932,
+      "source_sha256": "bdb18ec8cb33aa3adf3d56892c82a820e6b29c787e5ed27b5f2b0c1923ef66a7",
+      "sha256": "be0589fdaf5a30b5ce0bcb15172868fbe2a6c709c19612d44253a70a4e161d62"
+    },
+    {
+      "file": "link2.STL",
+      "triangles": 5998,
+      "source_triangles": 206810,
+      "source_sha256": "40cadce1808e50d933e8de0eb4139f49993f3aa6e5f92c499b468101c32e888f",
+      "sha256": "0db16de71c9ded806cfca813d16c3aa132dcbd91be855b32ef7ea7c919aa06af"
+    },
+    {
+      "file": "link3.STL",
+      "triangles": 5998,
+      "source_triangles": 206810,
+      "source_sha256": "f5ce255fe2b43d4876451559883dddd69174b571018818e5e98aea8335514194",
+      "sha256": "0b4fd08a6fa2ede9009ac0e843c781eb0b3f16f5e815cc7655c888c67bde40d3"
+    },
+    {
+      "file": "link4.STL",
+      "triangles": 6000,
+      "source_triangles": 330686,
+      "source_sha256": "541e2af3b1b41b16df34d7036940331c0624f995a5489c7a45322af1fd8c809d",
+      "sha256": "e1277ae942ea414b6f890a3fe25ab4ba8a79c91ff6ff6a48bb46f90b288d1dd5"
+    },
+    {
+      "file": "link5.STL",
+      "triangles": 5998,
+      "source_triangles": 197254,
+      "source_sha256": "687849fb50b9e62faefd9819a2579488a1cb145b9245527bb494319f45302159",
+      "sha256": "20e1b483f9ab8a1c28b82f8400397f35324e72f8190e109dcde1d0cd6ac0eb04"
+    }
+  ]
+}
