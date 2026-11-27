@@ -267,4 +267,26 @@ class ControlTests(unittest.TestCase):
         self.wait_done();self.assertEqual(len(Fake.calls), 1)
 
 
+    def test_motion_recorded_before_write_for_display(self):
+        """3D 显示用：目标、开始时间与用时在 write 之前记录，且不改变下发内容。"""
+        seen=[]
+        original=Fake.write
+        def spy(fake,pairs,retries=0):
+            seen.append(dict(self.c.motion))
+            return original(fake,pairs,retries=retries)
+        Fake.write=spy
+        try:
+            before=time.time();self.direct();self.wait_done()
+        finally:
+            Fake.write=original
+        self.assertEqual(Fake.calls,[[(1,100)]])
+        self.assertEqual(len(seen),1)
+        self.assertEqual(seen[0]['targets'],{'1':100})
+        self.assertEqual(seen[0]['motion_ms'],1500)
+        self.assertGreaterEqual(seen[0]['at'],before)
+        status=self.c.status()
+        self.assertEqual(status['motion']['seq'],seen[0]['seq'])
+        self.assertIn('server_time',status)
+
+
 if __name__=='__main__':unittest.main()

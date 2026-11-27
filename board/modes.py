@@ -385,6 +385,7 @@ class Modes:
             raise ValueError('未开始跳舞（未运动）：' + error + '；请先用“' + step['label'].split('：')[-1] + '”姿态按钮回到起始姿态再试')
         controller.config = dict(base_cfg, motion_ms=step['motion_ms'], settle_ms=step['settle_ms'])
         self.control.record('sending', dict(id=p['token'], step=index, joints=need, operation='dance'))
+        self.control.note_motion(need, arm.START_MOVE_MS)
         try:
             controller.write([tuple(pair) for pair in need], retries=arm.MAX_WRITE_RETRIES, start_move=True)
         finally:
@@ -889,6 +890,7 @@ class Modes:
             else:
                 controller.config = dict(base_cfg, motion_ms=step['motion_ms'], settle_ms=step['settle_ms'])
                 self.control.record('sending', dict(id=p['token'], step=index, joints=step['joints'], operation='dance'))
+                self.control.note_motion(step['joints'], step['motion_ms'])
                 try:
                     controller.write([tuple(pair) for pair in step['joints']], retries=arm.MAX_WRITE_RETRIES)
                 finally:

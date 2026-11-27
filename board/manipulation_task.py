@@ -585,6 +585,7 @@ class Manipulation:
                 self.control.record('manipulation_sending',dict(id=p['token'],step=index,command=s))
                 controller.config=dict(controller.config,motion_ms=s['motion_ms'],settle_ms=s['settle_ms'])
                 previous_gripper=expected[5]
+                self.control.note_motion(s['joints'],s['motion_ms'])
                 blend=tolerate and s.get('blend_next_ms') is not None
                 # 用户11-13要求：随臂计划最后一步之前不停稳、不回读，用时结束即下发下一步。
                 flow=tolerate and bool(s.get('continuous')) and index<len(steps)-1

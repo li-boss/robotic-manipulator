@@ -26,6 +26,8 @@ class Control:
         self.busy = False
         self.rows = []
         self.commanded = {}
+        self.motion = None         # 仅供网页显示：最近一次开始下发的目标、时间与用时
+        self.motion_seq = 0
         self.log = self.path.parent / 'logs/web_control.jsonl'
         self.extra_audit_paths = []
         self.states = StateStore(self.path.parent / 'manual_states.json')
@@ -107,8 +109,17 @@ class Control:
             cfg = self.config()
             return dict(mode='real' if self.real else 'simulation', csrf=self.csrf, busy=self.busy,
                         joints=self.rows, commanded=self.commanded, job=self.job,
+                        motion=self.motion, server_time=time.time(),
                         joint_limits=cfg.get('joint_limits', {}), gripper=cfg.get('gripper'),
                         hardware_ready=cfg.get('hardware_ready') is True, saved_states=self.states.status())
+
+    def note_motion(self, pairs, motion_ms):
+        """仅供网页 3D 显示：在调用 Controller.write 之前记录本次目标、开始时间与用时。
+        不参与校验、下发或结果判断；写入失败时目标可能未到达，网页仍以读数为准。"""
+        with self.lock:
+            self.motion_seq += 1
+            self.motion = dict(seq=self.motion_seq, at=time.time(), motion_ms=int(motion_ms),
+                               targets={str(j): v for j, v in pairs})
 
     def read(self):
         with self.lock:
@@ -317,6 +328,7 @@ class Control:
                             outcome = dict(status='stopped', message=f'模式已关闭，停止后续关节（已下发{index}/{len(pairs)}个）')
                             return
                         self.record('sending', dict(id=p['token'], parameters=args, step=index, joint=joint, angle=value))
+                        self.note_motion([(joint, value)], cfg['motion_ms'])
                         # 用户10-30：写入失败重发同一绝对目标最多2次，逐次记录。
                         try:
                             controller.write([(joint, value)], retries=arm.MAX_WRITE_RETRIES)

@@ -20,18 +20,46 @@ const clock=sec=>Math.floor(sec/60)+' 分 '+String(sec%60).padStart(2,'0')+' 秒
 /* ---------------- 3D ---------------- */
 const viewer=window.arm3d.create($('a3d'));
 if(!viewer.ok)$('a3dInfo').textContent=viewer.error;
-else api('/app/model').then(m=>viewer.load(m)).then(()=>{$('a3dInfo').textContent='简化外形 · 仅供显示';render3d();}).catch(e=>{$('a3dInfo').textContent='3D 模型不可用：'+e.message;});
+else api('/app/model').then(m=>viewer.load(m,(done,total)=>{$('a3dInfo').textContent='正在加载模型 '+done+' / '+total+'…';})).then(()=>{$('a3dInfo').textContent='CAD 外形 · 仅供显示';render3d();}).catch(e=>{$('a3dInfo').textContent='3D 模型不可用：'+e.message;});
 for(let i=1;i<=6;i++){const d=document.createElement('div');d.innerHTML='<small>'+(i===6?'6 夹爪':i+' 号')+'</small><b id="aAng'+i+'">—</b><span id="aCmd'+i+'"></span>';$('aAngles').append(d);}
 function readingsOf(rows){return [1,2,3,4,5,6].map(i=>{const r=(rows||[]).find(x=>x.id===i);return r&&r.read_ok&&Number.isFinite(r.angle)?r.angle:null;});}
+/* 姿态估计：开发板在每次下发前记录目标、开始时间与用时（control.motion）。
+   页面按开发板时钟换算开始时刻，在该用时内线性插值，使 3D 与实机同步运动；停下后有新读数就以读数为准。
+   这是按指令推算的显示，不是实时测量。 */
+let est=null,seg=null,lastSeq=null,clockOffset=0,raf=0,estSource='none';
+const full5=a=>a&&a.slice(0,5).every(Number.isFinite)?a.slice(0,5):null;
+function frame(){raf=0;if(!seg)return;const k=Math.min(1,Math.max(0,(Date.now()-seg.t0)/seg.dur));
+  est=seg.from.map((v,i)=>v+(seg.to[i]-v)*k);if(k>=1)seg=null;else raf=requestAnimationFrame(frame);paint();}
+function paint(){
+  if(!control)return;
+  const readings=readingsOf(control.joints),cmd=full5([1,2,3,4,5].map(i=>control.commanded?.[String(i)]));
+  const target=seg?seg.to:cmd,ghost=est&&target&&target.some((v,i)=>Math.abs(v-est[i])>1)?target:null;
+  if(viewer.ok)viewer.show(est,ghost);
+  $('aSolidLabel').textContent=seg?'推算姿态（运动中）':estSource==='reading'?'最近读数':'按已发送目标';
+  $('aStamp').textContent=seg?'按下发时间与用时推算，约 '+Math.max(0,Math.ceil((seg.t0+seg.dur-Date.now())/100)/10).toFixed(1)+' 秒后到位'
+    :estSource==='reading'?'读数时间：'+(lastReadAt?new Date(lastReadAt).toLocaleTimeString():'页面打开前')
+    :estSource==='commanded'?'没有新读数，按已发送目标显示':'还没有读数，点“读取当前姿态”';
+}
 function render3d(){
   if(!control)return;
-  const readings=readingsOf(control.joints),cmd=[1,2,3,4,5,6].map(i=>{const v=control.commanded?.[String(i)];return Number.isFinite(v)?v:null;});
-  const key=JSON.stringify(control.joints||[]);if(key!==lastReadKey){if(lastReadKey&&readings.some(v=>v!==null))lastReadAt=Date.now();lastReadKey=key;}
-  const shown=viewer.ok?viewer.set(readings,cmd):{solid:null};
-  $('aSolidLabel').textContent=shown.solid==='commanded'?'已发送目标（没有完整读数）':'最近读数';
-  $('aStamp').textContent=shown.solid==='reading'?'读数时间：'+(lastReadAt?new Date(lastReadAt).toLocaleTimeString():'页面打开前')+(control.busy?' · 运动中，读数可能已过时':'')
-    :shown.solid==='commanded'?'没有完整读数，按已发送目标显示':'还没有读数，点“读取当前姿态”';
+  if(Number.isFinite(control.server_time))clockOffset=Date.now()-control.server_time*1000;
+  const readings=readingsOf(control.joints),r5=full5(readings),cmd=[1,2,3,4,5,6].map(i=>{const v=control.commanded?.[String(i)];return Number.isFinite(v)?v:null;});
+  const key=JSON.stringify(control.joints||[]),newReading=key!==lastReadKey&&!!r5;
+  if(key!==lastReadKey){if(lastReadKey&&readings.some(v=>v!==null))lastReadAt=Date.now();lastReadKey=key;}
+  const m=control.motion;
+  if(m&&m.seq!==lastSeq){
+    const first=lastSeq===null;lastSeq=m.seq;
+    const t0=m.at*1000+clockOffset,dur=Math.max(1,m.motion_ms);
+    const base=(est||r5||full5(cmd)||[90,90,90,90,90]).slice(),to=base.slice();
+    for(const[j,v]of Object.entries(m.targets))if(j<=5)to[j-1]=v;
+    if(first&&Date.now()>=t0+dur){est=est||r5||full5(cmd);estSource=r5?'reading':'commanded';}
+    else{seg={from:seg?est.slice():base,to,t0,dur};estSource='motion';if(!raf)raf=requestAnimationFrame(frame);}
+  }
+  if(!seg&&!control.busy&&newReading){est=r5.slice();estSource='reading';}
+  if(!est){est=r5||full5(cmd);estSource=r5?'reading':est?'commanded':'none';}
+  if(!seg&&estSource==='motion')estSource='commanded';
   for(let i=1;i<=6;i++){$('aAng'+i).textContent=readings[i-1]===null?'—':readings[i-1]+'°';$('aCmd'+i).textContent=cmd[i-1]===null?'':'→ '+cmd[i-1]+'°';}
+  paint();
 }
 
 /* ---------------- 摄像头 ---------------- */
@@ -49,7 +77,8 @@ function renderControl(){
   const j=control.job,b=$('aJob');b.textContent=control.busy?'运动中':j?(JOB_WORDS[j.status]||j.status):'空闲';b.className='pill '+(control.busy?'busy':j?.status==='failed'?'bad':'ok');
   render3d();renderManual();lock();
 }
-async function pollControl(){try{control=await api('/control/status');renderControl();}catch(e){$('aMode').textContent='控制连接中断';$('aMode').className='pill bad';}finally{setTimeout(pollControl,1000);}}
+// 运动中每 0.25 秒查询一次，以便尽快看到下一段指令；空闲时每秒一次。只读状态，不访问舵机。
+async function pollControl(){try{control=await api('/control/status');renderControl();}catch(e){$('aMode').textContent='控制连接中断';$('aMode').className='pill bad';}finally{setTimeout(pollControl,control?.busy?250:1000);}}
 
 /* ---------------- 模式表单 ---------------- */
 const KINDS=['block_grasp','gesture_dance','voice_control'];

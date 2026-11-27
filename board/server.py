@@ -28,7 +28,8 @@ PAGES = {'/': 'index.html', '/manipulation': 'manipulation.html', '/calibration'
 SCRIPTS = {'home_ui.js', 'home_dash.js', 'app_ui.js', 'arm3d.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
 STYLES = {'theme.css'}
 MESHES = {'base_link.STL', 'link1.STL', 'link2.STL', 'link3.STL', 'link4.STL', 'link5.STL'}
-DISPLAY_MESHES = MODELS / 'display'   # 应用页 3D 显示用的简化外形；不参与碰撞或运动计算
+DISPLAY_MESHES = MODELS / 'display'   # 应用页 3D 显示用的全分辨率紧凑外形；不参与碰撞或运动计算
+DISPLAY_FILES = {name.replace('.STL', '.mesh.gz') for name in MESHES}
 
 
 class Demo:
@@ -61,8 +62,8 @@ def app_model(demo):
                            axis=vector(j.find('axis').get('xyz'))))
     meshes = json.loads((DISPLAY_MESHES / 'manifest.json').read_text(encoding='utf-8'))['meshes']
     return dict(joints=joints, servo_zero_deg=zero.tolist(), servo_sign=sign.tolist(),
-                meshes=[dict(file=m['file'], url='/app/meshes/' + m['file']) for m in meshes],
-                note='简化外形，仅供显示；姿态按已发送目标或最近读数计算，不代表实机已验证')
+                meshes=[dict(file=m['file'], url='/app/meshes/' + m['file'] + '?v=' + m['sha256'][:12]) for m in meshes],
+                note='CAD 外形，仅供显示；姿态按已发送目标或最近读数计算，不代表实机已验证')
 
 
 def demo_handler(demo):
@@ -171,9 +172,16 @@ def demo_handler(demo):
                                robot_description(demo.manipulation.load(), demo.control.config()))
                 elif path.startswith('/app/meshes/'):
                     name = path.rsplit('/', 1)[-1]
-                    if name not in MESHES:
+                    if name not in DISPLAY_FILES:
                         raise ValueError('无效模型资源名称')
-                    self.reply(200, 'application/octet-stream', (DISPLAY_MESHES / name).read_bytes())
+                    # 显示外形按内容散列带版本号，可长期缓存，第二次打开页面不再下载。
+                    body = (DISPLAY_MESHES / name).read_bytes()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/octet-stream')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.send_header('Cache-Control', 'public, max-age=31536000, immutable')
+                    self.end_headers()
+                    self.wfile.write(body)
                 elif path.startswith(('/manipulation/assets/', '/manipulation/meshes/')):
                     name = path.rsplit('/', 1)[-1]
                     if name not in MESHES:
