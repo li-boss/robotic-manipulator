@@ -10,7 +10,7 @@ BOARD = Path(__file__).resolve().parent
 PLANNER_FILES = (
     'arm.py', 'cad_geometry.py', 'robot_model.py', 'manipulation_geometry.py', 'manipulation_ik.py',
     'manipulation_collision.py', 'manipulation_guided.py', 'manipulation_reference.py',
-    'manipulation_replay.py', 'planner_version.py',
+    'planner_version.py',
     'models/course/dofbot.urdf', 'models/manipulation/cad_profile.json',
 )
 

@@ -89,9 +89,11 @@ class GeometryTests(unittest.TestCase):
             ('image_size',[1280,720]),('block_size_id','another'),('bbox',[1,1,1,1]),('bbox',[True,1,20,20])]:
             bad=copy.deepcopy(target);bad[key]=value
             with self.subTest(key=key,value=value),self.assertRaises(ValueError):locate(cfg,bad)
-        for destination in [dict(kind='fixed',name='missing'),dict(kind='pixel',pixel=target['center_px'])]:
-            bad=copy.deepcopy(target);bad['destination']=destination
-            with self.assertRaises(ValueError):locate(cfg,bad)
+        bad=copy.deepcopy(target);bad['destination']=dict(kind='fixed',name='missing')
+        with self.assertRaises(ValueError):locate(cfg,bad)
+        # 取放重合不再拒绝（用户2026-11-27要求），只给提示。
+        same=copy.deepcopy(target);same['destination']=dict(kind='pixel',pixel=target['center_px'])
+        self.assertTrue(any('重合' in w for w in locate(cfg,same)['warnings']))
 
     def test_independent_checks_and_model_evidence(self):
         cfg,arms,_=fixture();calibration_report(cfg);model_report(cfg,arms)

@@ -1,8 +1,9 @@
 """电脑端抓放规划服务：替开发板做逆解与路径搜索，只做纯计算。
 
 开发板在每次“生成计划”时把配置、标定、目标和九点参考一起发来；这里用同一份
-board/ 规划代码计算，返回各阶段关节指令。开发板收到后自己重放复核（角度范围、
-位置方向、碰撞扫掠、衔接切角），不通过就改用开发板本地规划。本程序不导入舵机库、
+board/ 规划代码计算（逆解、全路径碰撞扫掠、衔接切角），返回完整计划。按用户
+2026-11-27要求开发板不再重放复核碰撞，只核对整数角度、配置范围、起点和版本后直接
+使用。本程序不导入舵机库、
 不连接机械臂、不发送任何运动，也不保存现场数据。
 
 用法（与开发板网线相连的电脑，有线网卡 192.168.137.101）：
@@ -97,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
             BUSY.release()
         elapsed = round(time.monotonic() - started, 3)
         print(f'计划完成：{len(plan["steps"])}步，用时{elapsed}秒', flush=True)
-        self.reply(200, dict(plan=dict(steps=plan['steps']), elapsed_seconds=elapsed))
+        self.reply(200, dict(plan=plan, elapsed_seconds=elapsed))
 
 
 def main():

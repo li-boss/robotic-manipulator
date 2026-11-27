@@ -28,6 +28,14 @@ def marked_target(cfg,q,xy=(0,260)):
         _frame_joint_angles=q[:5],_start_joint_angles=q.copy())
 
 
+def final_pose(plan):
+    q=list(plan['initial_angles'][:5])
+    for s in plan['steps']:
+        for i,v in s['joints']:
+            if i<=5:q[i-1]=v
+    return q
+
+
 class DynamicGeometryTests(unittest.TestCase):
     def test_no_observation_target_or_prior_path_required(self):
         cfg,arms,meta,target=dynamic_case()
@@ -59,7 +67,12 @@ class DynamicGeometryTests(unittest.TestCase):
         self.assertEqual(p['steps'][0]['label'],'张开夹爪并到取物上方')
         self.assertEqual(p['steps'][0]['joints'][-1],[6,10])
         self.assertEqual(p['capture_mode'],'joint_snapshot_v1')
-        self.assertEqual(p['steps'][-1]['label'],'抬升方块')
+        # 夹取后回到冻结时的观察姿态（1～5号），夹爪保持夹紧。
+        self.assertEqual(p['steps'][-1]['label'],'返回观察姿态')
+        self.assertEqual(final_pose(p),q[:5])
+        self.assertFalse(any(i==6 for s in p['steps'] if s['label']=='返回观察姿态' for i,_ in s['joints']))
+        for s in p['steps']:
+            for _,v in s['joints']:self.assertIs(type(v),int)
         self.assertNotEqual(p['poses'][0],build_plan(cfg,arms,marked_target(cfg,[90,80,35,10,90,90]),True)['poses'][0])
         bad=copy.deepcopy(target);bad['_start_joint_angles'][0]+=1
         with self.assertRaisesRegex(ValueError,'起始姿态'):build_plan(cfg,arms,bad,True)
@@ -67,6 +80,9 @@ class DynamicGeometryTests(unittest.TestCase):
     def test_boundary_reading_is_not_turned_into_outgoing_target(self):
         cfg,arms,_,target=dynamic_case([90,80,35,10,89,90])
         p=build_plan(cfg,arms,target,True)
+        # 冻结读数超出配置范围时不能作为返回目标：不加这一步，只警告。
+        self.assertNotEqual(p['steps'][-1]['label'],'返回观察姿态')
+        self.assertTrue(any('返回观察姿态' in w for w in p['warnings']))
         self.assertEqual(p['initial_angles'][4],89)
         for step in p['steps']:
             for i,v in step['joints']:
@@ -79,14 +95,17 @@ class DynamicGeometryTests(unittest.TestCase):
         cfg['destinations']['drop']=[-260*np.sin(np.radians(15)),260*np.cos(np.radians(15))]
         target.update(task_mode='pick_place',destination={'kind':'fixed','name':'drop'})
         p=build_plan(cfg,arms,target,True)
-        self.assertEqual(p['steps'][-1]['label'],'撤离放置点')
+        self.assertEqual(p['steps'][-1]['label'],'返回观察姿态')
+        self.assertEqual(final_pose(p),[90,80,35,10,90])
         self.assertTrue(any(s['label']=='释放方块' for s in p['steps']))
         # 每个阶段同步一次下发；批内关节不重复，撤离不转腕。
         labels=[s['label'] for s in p['steps']]
         self.assertEqual(len(labels),len(set(labels)),labels)
         self.assertTrue(any(len(s['joints'])>1 for s in p['steps']))
         for s in p['steps']:self.assertEqual(len({i for i,_ in s['joints']}),len(s['joints']))
-        self.assertFalse(any(i==5 for i,_ in p['steps'][-1]['joints']))
+        retreat=[s for s in p['steps'] if s['label']=='撤离放置点']
+        self.assertTrue(retreat)
+        self.assertFalse(any(i==5 for s in retreat for i,_ in s['joints']))
         # 运输段衔接：只在相邻移动段之间，夹持/释放前后及最后一步保持停稳。
         blended=[s['label'] for s in p['steps'] if s.get('blend_next_ms')]
         self.assertTrue(blended,labels)

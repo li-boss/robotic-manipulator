@@ -1,6 +1,6 @@
 """向电脑端规划服务（pc/block_vision/plan_server.py）请求抓放计划；只传计算输入，不传任何硬件接口。
 
-电脑端计划一律交给 manipulation_replay.verify_remote 在开发板复核后才可能使用。
+电脑端返回完整计划（同一份代码完成碰撞扫掠）；开发板只做轻量核对（manipulation_task.pc_plan），不再重放复核。
 电脑未开、版本不一致或返回格式不对时抛 PlannerUnavailable，调用方改用开发板本地规划；
 电脑端按同一份代码判定“规划未通过”时抛 PlanningRejected（与开发板本地结果相同，不再重算）。
 """
@@ -57,7 +57,7 @@ class PcPlanner:
         return value
 
     def plan(self, setup, arms, target, require_path, reference):
-        """返回(电脑端steps, 信息)。"""
+        """返回(电脑端完整计划, 信息)。"""
         started = time.monotonic()
         info = self.health()
         value = self._call('/plan', dict(code_sha256=self.digest, setup=setup, arms=arms, target=target,
@@ -72,5 +72,5 @@ class PcPlanner:
         if not isinstance(plan, dict) or not isinstance(plan.get('steps'), list):
             raise PlannerUnavailable('电脑端未返回计划步骤')
         self.last = dict(status='ok', elapsed_seconds=elapsed)
-        return plan['steps'], dict(url=self.url, host=info.get('host'), round_trip_seconds=elapsed,
+        return plan, dict(url=self.url, host=info.get('host'), round_trip_seconds=elapsed,
                                    compute_seconds=value.get('elapsed_seconds'), numpy=info.get('numpy'))

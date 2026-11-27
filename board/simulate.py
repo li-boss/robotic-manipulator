@@ -108,7 +108,7 @@ class SyntheticCamera:
 def application(root, pc_planner=None):
     """在 root 临时目录里搭一套完整的合成配置并返回 Demo。
 
-    pc_planner 给出时同时接入合成九点参考（仅测试用），使抓放走“电脑端计算 + 开发板复核”。"""
+    pc_planner 给出时同时接入合成九点参考（仅测试用），使抓放走“电脑端计算 + 开发板轻量核对”。"""
     from test_dynamic_manipulation import dynamic_case
     from server import Demo
     from dance import DEFAULT_DANCES

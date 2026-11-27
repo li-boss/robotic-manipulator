@@ -51,7 +51,7 @@ class Manipulation:
             ('manipulation_geometry.py','manipulation_task.py','robot_model.py','nine_point_source.py',
              'cad_geometry.py','planning_worker.py','ros_client.py','ros_planner.py',
              'manipulation_reference.py','manipulation_ik.py','manipulation_guided.py','manipulation_collision.py',
-             'manipulation_replay.py','pc_planner.py','planner_version.py'))
+             'pc_planner.py','planner_version.py'))
         self.control.extra_audit_paths.extend(WEB/n for n in ('manipulation.html','manipulation_ui.js','manipulation_view.js'))
         self.control.extra_audit_paths.extend([ASSETS/'manifest.json'])
         self.control.extra_audit_paths.extend([ASSETS/'cad_profile.json'])
@@ -350,16 +350,15 @@ class Manipulation:
         return dict(id=info['id'],status=info['status'],stage=stage,error=info.get('error'),
             elapsed_seconds=round(info.get('elapsed_seconds',time.monotonic()-info['started']),1))
 
-    def compute_plan(self,cfg,arms,value,require_path,reference=None,remote_steps=None):
+    def compute_plan(self,cfg,arms,value,require_path,reference=None):
         directory=self.frames.parent/'planning';directory.mkdir(parents=True,exist_ok=True)
-        identifier=self.planning_info['id']+('.verify' if remote_steps is not None else '')
+        identifier=self.planning_info['id']
         payload=dict(setup=cfg,arms=arms,target=value,require_path=require_path)
         if reference is not None:payload['reference']=reference
-        if remote_steps is not None:payload['remote_steps']=remote_steps
         raw=json.dumps(payload,ensure_ascii=False,allow_nan=False)
         (directory/(identifier+'.request.json')).write_text(raw,encoding='utf-8')
         progress=directory/(identifier+'.progress.jsonl')
-        self.planning_info.update(stage='开发板复核电脑端计划' if remote_steps is not None else '本地逆解与扫掠检查',progress_file=str(progress))
+        self.planning_info.update(stage='本地逆解与扫掠检查',progress_file=str(progress))
         environment=os.environ.copy()
         for name in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS'):environment[name]='1'
         try:
@@ -375,7 +374,7 @@ class Manipulation:
         return result['plan']
 
     def pc_plan(self,cfg,arms,value,require_path,reference):
-        """电脑端计算 + 开发板重放复核；返回(计划或None, 来源信息)。None表示改用开发板本地规划。"""
+        """电脑端计算 + 开发板轻量核对；返回(计划或None, 来源信息)。None表示改用开发板本地规划。"""
         from pc_planner import PlannerUnavailable, PlanningRejected
         if self.pc_planner is None:return None,dict(source='board',reason='未启用电脑端规划')
         if reference is None:return None,dict(source='board',reason='未使用九点引导，电脑端不适用')
@@ -384,13 +383,28 @@ class Manipulation:
         except PlannerUnavailable as exc:return None,dict(source='board',reason=str(exc))
         except PlanningRejected as exc:
             raise ValueError('电脑端规划未通过（与开发板同一份规划代码）：'+str(exc)) from exc
-        started=time.monotonic()
-        try:plan=self.compute_plan(cfg,arms,value,require_path,reference,remote_steps=steps)
-        except ValueError as exc:
-            if '超时' in str(exc):raise
-            return None,dict(source='board',reason='电脑端计划未通过开发板复核：'+str(exc),pc=info)
-        info.update(source='pc',verified_on_board=True,verify_seconds=round(time.monotonic()-started,2))
-        return plan,info
+        # 按用户2026-11-27要求不再重放复核电脑端的碰撞扫掠（同一份代码已算过）；
+        # 只做轻量核对，不符就改用开发板本地规划。执行前整批预检、读数核对照旧。
+        try:self.check_pc_plan(cfg,arms,value,steps)
+        except (ValueError,KeyError,TypeError) as exc:
+            return None,dict(source='board',reason='电脑端计划格式核对未通过：'+str(exc),pc=info)
+        info.update(source='pc',verified_on_board=False)
+        return steps,info
+
+    def check_pc_plan(self,cfg,arms,value,plan):
+        if not isinstance(plan,dict) or plan.get('strategy')!='manipulation':raise ValueError('不是抓放计划')
+        if plan.get('calibration_version')!=calibration_version(cfg):raise ValueError('配置版本不一致')
+        effective=cad_geometry.effective_arms(cfg,arms)
+        start=(value.get('_start_joint_angles') if cad_geometry.dynamic_capture(cfg)
+               else list(cfg['observation_angles'])+[effective['gripper']['open']])
+        if plan.get('initial_angles')!=start:raise ValueError('起点与冻结读数不一致')
+        steps=plan.get('steps')
+        if not isinstance(steps,list) or not 0<len(steps)<=200:raise ValueError('步骤数无效')
+        for s in steps:
+            if not isinstance(s.get('label'),str) or not s.get('joints'):raise ValueError('步骤内容无效')
+            for joint,angle in s['joints']:arm.angle(effective,joint,angle)
+            arm.timing(dict(effective,motion_ms=s['motion_ms'],settle_ms=s['settle_ms']))
+            if 'blend_next_ms' in s and not (type(s['blend_next_ms']) is int and 0<s['blend_next_ms']<s['motion_ms']):raise ValueError('衔接提前量无效')
 
     def preview(self,fields):
         if not self.planning_lock.acquire(blocking=False):raise ValueError('已有计划正在计算，请等待；未重复启动')
@@ -432,7 +446,7 @@ class Manipulation:
                     remote=ros_job.result()
             elif plan is None:
                 plan=self.compute_plan(cfg,arms,value,require_path,reference) if reference is not None else self.compute_plan(cfg,arms,value,require_path)
-            # 电脑端计划已由开发板逐段重放复核，取代ROS2的重复计算（同一份代码）。
+            # 电脑端计划由同一份代码完成碰撞扫掠，不再与ROS2重复计算。
             if planner_info['source']=='board' and self.planner is not None:planner_info['ros2_parity']=True
             plan['planner']=planner_info
             self.planning_info.update(stage='核对本地与ROS2计划',progress_file=None)

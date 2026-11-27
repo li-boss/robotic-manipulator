@@ -299,12 +299,11 @@ def _locate(cfg, target):
     else:raise ValueError('请选择固定点或桌面放置中心')
     if not inside(cfg,xy,np.linalg.norm(block[:2])/2+cfg['max_position_error_mm']):raise ValueError('放置后方块边缘超出区域')
     separation=np.linalg.norm(xy-xyz[:2]);footprint=np.linalg.norm(block[:2])
-    # This is a nominal source/destination check for one object, which leaves
-    # the source before placement. An allowed IK residual is not an observed
-    # displacement to add to both footprints. Full swept geometry is separate.
+    # 只有一个方块，放置前它已离开取物点；按用户2026-11-27要求，取放重合不再拒绝，只提示。
+    # 完整路径、碰撞扫掠和放置误差检查不变。
     if separation<footprint:
-        raise ValueError('取物和放置区域重叠，请选择另一处空区域')
-    if separation<footprint+2*cfg['max_position_error_mm']:
+        warnings.append('放置点与取物位置重合：方块会放回原处附近；运动仍须通过完整路径检查。')
+    elif separation<footprint+2*cfg['max_position_error_mm']:
         warnings.append('取放位置较近，请确认放置区域为空；运动仍须通过完整路径检查。')
     return dict(xyz_mm=xyz.tolist(),edge_yaw_deg=math.degrees(math.atan2(direction[1],direction[0])),
                 destination_xy_mm=xy.tolist(),destination_kind=dest['kind'],task_mode=mode,**diagnostics)
@@ -772,7 +771,7 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
     def move(label,xyz=None,q=None,keep_wrist=False):
         if progress:progress(str(tilt)+'°：'+label+'，计算逆解')
         yaw=located['edge_yaw_deg']
-        if attachment is not None and grip_base is not None:
+        if attachment is not None and grip_base is not None and xyz is not None:
             # 保持夹持后的工具滚转关系，让方块随底座只绕桌面法向旋转。
             yaw=grip_yaw+math.degrees(math.atan2(-xyz[0],xyz[1]))-grip_base
         held=grip_wrist if attachment is not None else (current[4] if keep_wrist else None)
@@ -835,6 +834,15 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
         if not dynamic:move('返回观察姿态',q=cfg['observation_angles'])
     else:
         released_pose=robot.fk(current)[0]@attachment
+    if dynamic:
+        # 用户2026-11-27要求：每次夹取完成后回到冻结画面时的观察姿态（1～5号，夹爪保持不变）。
+        # 目标就是冻结的整数读数本身，不截断、不修改；须通过配置范围与完整同步扫掠检查，
+        # 不通过时不加入这一步，只给出警告（抓取本身照常）。
+        try:
+            home=[arm.angle(arms,joint,value) for joint,value in enumerate(initial[:5],1)]
+            if any(a!=b for a,b in zip(current,home)):move('返回观察姿态',q=home)
+        except ValueError as exc:
+            located['warnings'].append('未加入“返回观察姿态”：'+str(exc)+'；任务结束后停在最后位置。')
     if cfg.get('cad') is not None:
         # 相邻移动段提前衔接；切角路径未通过检查的位置保持停稳回读。
         transit={('张开夹爪并到取物上方','接近抓取'),('到取物上方','接近抓取'),('抬升方块','转移至放置点上方'),('转移至放置点上方','下降放置')}
@@ -863,4 +871,4 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
         geometry_source='cad_estimate' if cfg.get('cad') is not None else 'measured',
         approach_tilt_deg=grip_tilt,
         accuracy_verified=cfg.get('cad') is None,
-        message='冻结人工/外部目标；'+('夹取抬升后保持，不自动松爪或返回' if located['task_mode']=='pickup' else '完整有限抓放')+'；真实结果需人工确认')
+        message='冻结人工/外部目标；'+('夹取抬升后回到观察姿态，不自动松爪' if located['task_mode']=='pickup' else '完整有限抓放')+'；真实结果需人工确认')
