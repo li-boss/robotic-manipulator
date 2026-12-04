@@ -22,6 +22,12 @@
 {"text":"请开始视觉自动夹取","action":"START_BLOCK_GRASP"}
 {"text":"开启积木识别抓取","action":"START_BLOCK_GRASP"}
 {"text":"开始自动看块并夹块","action":"START_BLOCK_GRASP"}
+{"text":"现在进行方块识别","action":"START_BLOCK_GRASP"}
+{"text":"麻烦识别一下方块","action":"START_BLOCK_GRASP"}
+{"text":"识别一下桌面的积木","action":"START_BLOCK_GRASP"}
+{"text":"启动视觉方块识别","action":"START_BLOCK_GRASP"}
+{"text":"请开始识别桌上的方块","action":"START_BLOCK_GRASP"}
+{"text":"帮我检测方块","action":"START_BLOCK_GRASP"}
 {"text":"请启动表情检测功能","action":"START_EXPR_RECOG"}
 {"text":"开始看我的脸上表情","action":"START_EXPR_RECOG"}
 {"text":"开启面部情绪识别","action":"START_EXPR_RECOG"}

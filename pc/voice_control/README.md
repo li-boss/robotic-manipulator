@@ -20,6 +20,8 @@ pc/voice_control/.venv/bin/python -m pc.voice_control.text_classification.train
 
 `commands.json` 包含八类动作和 `NO_COMMAND`。分类为 `NO_COMMAND` 或低于阈值时不执行；每句话最多触发一次，不自动重试。
 
+当前训练集补充了“进行方块识别”“请进行方块识别”等正向短口令，并将它们标为 `START_BLOCK_GRASP`。在本项目中，这个类别会启动完整的方块识别夹取任务，不是只显示识别结果。训练、验证和测试数据仍分别放在 `text_classification/data/`；模型文件不入库，拉取数据变更后需重新运行上面的训练命令。新增样本是人工整理的文本，尚需用不同说话人的 WeNet 实际转写验证。
+
 - 两套舞蹈：音乐舞蹈、课程舞蹈。
 - 两种姿态：竖直、观察。
 - 单关节绝对角度：从文字提取一个舵机编号和整数角度，开发板核对本会话范围。
