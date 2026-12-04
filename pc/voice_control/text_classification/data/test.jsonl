@@ -10,6 +10,9 @@
 {"text":"请回到竖直位置","action":"POSE_VERTICAL"}
 {"text":"切成竖着的姿态","action":"POSE_VERTICAL"}
 {"text":"调到直立起点","action":"POSE_VERTICAL"}
+{"text":"调成垂直姿态","action":"POSE_VERTICAL"}
+{"text":"让机械臂摆成垂直状态","action":"POSE_VERTICAL"}
+{"text":"恢复到垂直的位置","action":"POSE_VERTICAL"}
 {"text":"机械臂回看台面的姿态","action":"POSE_OBSERVE"}
 {"text":"请回到观察位置","action":"POSE_OBSERVE"}
 {"text":"切成观察桌面的状态","action":"POSE_OBSERVE"}
@@ -28,6 +31,9 @@
 {"text":"启动视觉方块识别","action":"START_BLOCK_GRASP"}
 {"text":"请开始识别桌上的方块","action":"START_BLOCK_GRASP"}
 {"text":"帮我检测方块","action":"START_BLOCK_GRASP"}
+{"text":"做一下积木夹取","action":"START_BLOCK_GRASP"}
+{"text":"给我夹一下桌上的方块","action":"START_BLOCK_GRASP"}
+{"text":"执行一次方块抓取","action":"START_BLOCK_GRASP"}
 {"text":"请启动表情检测功能","action":"START_EXPR_RECOG"}
 {"text":"开始看我的脸上表情","action":"START_EXPR_RECOG"}
 {"text":"开启面部情绪识别","action":"START_EXPR_RECOG"}
