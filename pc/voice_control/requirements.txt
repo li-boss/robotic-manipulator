@@ -19,7 +19,7 @@ tqdm==4.66.5
 librosa==0.10.2.post1
 openai-whisper==20231117
 
-# 固定 librosa/Whisper 的关键传递依赖，避免数值库版本继续漂移。
+# 固定 librosa/Whisper 的关键传递依赖。
 scipy==1.13.1
 numba==0.60.0
 llvmlite==0.43.0
