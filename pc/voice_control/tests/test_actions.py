@@ -1,6 +1,6 @@
 """验证语音分类只向统一执行器分发一次；不连接开发板。"""
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from pc.voice_control.actions import VoiceMode
 from pc.voice_control.pipeline import run_once
@@ -23,6 +23,35 @@ class ActionDispatchTests(unittest.TestCase):
         self.assertTrue(run_once('sample.wav', recognizer, Mock(), classifier=classifier,
                                  voice=voice, log=lambda _: None))
         voice.handle.assert_called_once_with('POSE_VERTICAL', '回到竖直姿态')
+
+    def test_garbage_sorting_does_not_submit_unimplemented_action(self):
+        client, log = Mock(), Mock()
+        voice = VoiceMode(client, log=log)
+        voice.current = Mock(return_value={'busy': False})
+        self.assertFalse(voice.handle('START_GARBAGE_SORTING', '开启垃圾分拣'))
+        self.assertEqual(client.mock_calls, [])
+        log.assert_called_once_with('已识别垃圾分拣指令，执行功能尚未接入')
+
+    def test_garbage_sorting_passes_context_once(self):
+        client, log = Mock(), Mock()
+        for result in (True, False):
+            with self.subTest(result=result), patch(
+                'pc.voice_control.actions.VoiceMode.garbage_sorting', return_value=result
+            ) as execute:
+                voice = VoiceMode(client, log=log)
+                voice.current = Mock(return_value={'busy': False})
+                self.assertIs(voice.handle('START_GARBAGE_SORTING', '开启垃圾分拣'), result)
+                execute.assert_called_once_with('开启垃圾分拣')
+
+    def test_garbage_sorting_requires_available_session(self):
+        for mode in (None, {'busy': True}):
+            with self.subTest(mode=mode), patch(
+                'pc.voice_control.actions.VoiceMode.garbage_sorting'
+            ) as execute:
+                voice = VoiceMode(Mock(), log=Mock())
+                voice.current = Mock(return_value=mode)
+                self.assertFalse(voice.handle('START_GARBAGE_SORTING', '开启垃圾分拣'))
+                execute.assert_not_called()
 
     def test_no_command_does_not_dispatch(self):
         recognizer = Mock()

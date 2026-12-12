@@ -133,6 +133,7 @@ class ClassifierSmokeTests(unittest.TestCase):
         except (ImportError, FileNotFoundError, ValueError) as exc:
             self.skipTest(f'分类模型不可用：{exc}')
         expected = {'跳一段音乐舞蹈': 'MUSIC_DANCE_ROUTINE', '回到竖直姿态': 'POSE_VERTICAL',
+                    '开启垃圾分拣': 'START_GARBAGE_SORTING',
                     '调整为垂直姿态': 'POSE_VERTICAL', '做一下方块夹取': 'START_BLOCK_GRASP',
                     '把三号舵机转到九十度': 'SET_SERVO_ABS_ANGLE', '开始手势识别': 'START_GESTURE_RECOG'}
         for text, action in expected.items():

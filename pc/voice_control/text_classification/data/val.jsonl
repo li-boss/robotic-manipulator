@@ -57,3 +57,11 @@
 {"text":"不要开始自动识别抓积木","action":"NO_COMMAND"}
 {"text":"先别打开表情识别模式","action":"NO_COMMAND"}
 {"text":"不要打开手势检测模式","action":"NO_COMMAND"}
+{"text":"请启动垃圾分拣任务","action":"START_GARBAGE_SORTING"}
+{"text":"把垃圾分拣功能打开","action":"START_GARBAGE_SORTING"}
+{"text":"帮我做一下垃圾分类","action":"START_GARBAGE_SORTING"}
+{"text":"进入垃圾分类模式","action":"START_GARBAGE_SORTING"}
+{"text":"对桌上的垃圾进行分拣","action":"START_GARBAGE_SORTING"}
+{"text":"开始自动分拣垃圾","action":"START_GARBAGE_SORTING"}
+{"text":"垃圾分拣有什么用","action":"NO_COMMAND"}
+{"text":"不用分拣垃圾了","action":"NO_COMMAND"}

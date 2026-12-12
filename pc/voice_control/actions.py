@@ -1,4 +1,4 @@
-"""语音控制会话中的八类命令处理。"""
+"""语音控制会话中的命令处理。"""
 
 import time
 import re
@@ -160,6 +160,7 @@ class VoiceMode:
             "POSE_OBSERVE": lambda text: self.pose("observe", text),
             "SET_SERVO_ABS_ANGLE": self.servo,
             "START_BLOCK_GRASP": self.grasp,
+            "START_GARBAGE_SORTING": self.garbage_sorting,
             "START_EXPR_RECOG": lambda text: self.recognize("expression", text),
             "START_GESTURE_RECOG": lambda text: self.recognize("gesture", text),
         }
@@ -214,6 +215,13 @@ class VoiceMode:
         return job["status"] == "completed"
 
     # ------------------------------------------------------------ 各命令
+    def garbage_sorting(self, text):
+        """垃圾分拣执行接口；完成返回 True，未执行或失败返回 False。"""
+        # TODO: 在此通过 self.client 接入垃圾分拣任务，传入 self.session
+        # 和 text；不得直接写舵机或自动重试。
+        self.log("已识别垃圾分拣指令，执行功能尚未接入")
+        return False
+
     def dance(self, routine, text):
         result = self.client.voice_dance(self.session, routine, text)
         self.log(f"跳 {routine}，约 {result['duration_ms'] / 1000:.1f} 秒")
