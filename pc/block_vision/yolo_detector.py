@@ -1,4 +1,4 @@
-"""A's real YOLOv8n + experimental top-face plugin. No network or arm calls."""
+"""A's real YOLOv8x + adaptive top-face plugin. No network or arm calls."""
 from __future__ import annotations
 
 import hashlib
@@ -34,18 +34,25 @@ class YoloBlockDetector(BlockDetector):
                 not math.isfinite(min_score) or not 0 <= min_score <= 1):
             raise ValueError('invalid image size or detection thresholds')
         self.weights = Path(weights or os.environ.get('BLOCK_VISION_WEIGHTS') or
-                            ROOT / 'weights/best.pt').resolve()
+                            ROOT / 'yolov8x/data/a_blocks/weights/best.pt').resolve()
         if not self.weights.is_file():
             raise FileNotFoundError(f'formal weights missing: {self.weights}')
+        with self.weights.open('rb') as stream:
+            if stream.readline(128).strip() == b'version https://git-lfs.github.com/spec/v1':
+                raise ValueError(f'Git LFS pointer instead of YOLO weights: {self.weights}. Run git lfs pull.')
         self.locator = TopFaceLocator(config or os.environ.get('BLOCK_VISION_HSV_CONFIG') or
-                                      ROOT / 'a_top_face_hsv.json')
+                                      ROOT / 'yolov8x/configs/a_top_face_hsv.json')
         os.environ.setdefault('YOLO_CONFIG_DIR', str(ROOT / 'weights/ultralytics_cache'))
         from ultralytics import YOLO
         self.model = YOLO(str(self.weights))
         names = tuple(self.model.names[i] for i in range(len(self.model.names)))
         if self.model.task != 'detect' or names != EXPECTED_NAMES:
             raise ValueError(f'unexpected model task/classes: {self.model.task}, {names}')
-        self.model_sha256 = hashlib.sha256(self.weights.read_bytes()).hexdigest()
+        digest = hashlib.sha256()
+        with self.weights.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+        self.model_sha256 = digest.hexdigest()
         self.imgsz, self.conf, self.iou, self.min_score = imgsz, conf, iou, min_score
         self._lock = Lock()
         self.last_result = None
@@ -92,10 +99,17 @@ class YoloBlockDetector(BlockDetector):
                                         if score < self.min_score else 'unmapped')))
             backend_ms = (perf_counter() - start) * 1000
             faces, face_ms = self.locator.locate_image(image, targets)
+            if len(faces) != len(targets):
+                raise ValueError('top-face result count differs from target count')
             for target, face in zip(targets, faces):
                 target['top_face'] = face
                 target['plugin_output'] = ('low_confidence' if target['confidence'] < self.min_score
                                            else face['status'])
+                # v6 also reports rotated rectangles and centroids. The local
+                # grasp plugin requires measured corners, even for high scores.
+                if target['plugin_output'] == 'candidate' and face.get('quad') is None:
+                    target['plugin_output'] = 'review'
+                    target['plugin_reason'] = 'top_face_quad_required'
             result = dict(simulated=False, coordinate_space='raw_camera',
                           image_width=width, image_height=height, targets=targets,
                           backend_ms=round(backend_ms, 3), top_face_ms=face_ms,
