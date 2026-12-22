@@ -1,6 +1,6 @@
 """电脑端启动器（Mac 上运行）：让开发板上的应用页面 /app 一键启动/停止电脑端模式程序。
 
-只能启动或停止下面三个固定程序，不接受任何命令行、路径或参数；本身不连接舵机、不发送运动，
+只能启动或停止下面四个固定程序，不接受任何命令行、路径或参数；本身不连接舵机、不发送运动，
 也不能开启模式。机械臂只有在用户于网页预览限制、勾选确认并点击“开启模式”后，才会按会话授权动作。
 
     .venv-mac/bin/python -B pc/app_launcher/launcher.py            # 或双击项目根目录“打开电脑端启动器.command”
@@ -28,13 +28,26 @@ ROOT = PC.parent
 sys.path.insert(0, str(PC))
 from lan import lan_config  # noqa: E402
 
-# 程序名 → 脚本。只有这三个，页面不能指定其他内容。
+# 程序名 → 解释器之后的参数。只有这四个，页面不能指定其他内容。
 PROGRAMS = {
-    'block_grasp': PC / 'block_vision/run_block_grasp.py',
-    'gesture_dance': PC / 'gesture/run_gesture_dance.py',
-    'voice_control': PC / 'voice_mode/run_voice_mode.py',
+    'block_grasp': [str(PC / 'block_vision/run_block_grasp.py')],
+    'gesture_dance': [str(PC / 'gesture/run_gesture_dance.py')],
+    # 2026-12-15 合并 main：语音同学把语音控制入口改为 python -m pc.voice_control.main（原 pc/voice_mode 已删除）。
+    'voice_control': ['-m', 'pc.voice_control.main', '--listen'],   # 2026-12-15：语音助手方式（说“你好小智”唤醒）
+    'block_sort': [str(PC / 'block_vision/run_block_sort.py')],      # 用户2026-12-03：方块分类（扫描识别）
 }
-NAMES = {'block_grasp': '方块识别抓取', 'gesture_dance': '表情手势跳舞', 'voice_control': '语音控制'}
+# 语音同学的独立环境（Python 3.11.17）；本机没有时用启动器自身的解释器（.venv-mac，分类模型须在本机重新训练）。
+VOICE_PYTHON = ROOT / 'pc/voice_control/.venv/bin/python'
+
+
+def interpreter(name):
+    return str(VOICE_PYTHON) if name == 'voice_control' and VOICE_PYTHON.exists() else sys.executable
+NAMES = {'block_grasp': '方块识别抓取', 'gesture_dance': '表情手势跳舞', 'voice_control': '语音控制',
+         'block_sort': '方块分类', 'plan_server': '电脑端规划服务'}
+# 用户2026-12-03：电脑端规划服务没开时开发板本地计算+ROS2比对太慢导致规划超时。启动器随自身启动它
+# （纯计算，不导入舵机库、不连接机械臂），页面不能启动或停止它。
+PLAN_SERVER = PC / 'block_vision/plan_server.py'
+PLAN_HEALTH = 'http://127.0.0.1:8095/health'
 STOP_WAIT_S = 8
 
 
@@ -80,6 +93,12 @@ class Program:
                     self.voice_state = 'recording'
                 elif '按回车开始录音' in text:
                     self.voice_state = 'ready'
+                # --listen（语音助手方式）：以最后出现的提示为准
+                marks = [(text.rfind(k), v) for k, v in (('等待唤醒', 'sleeping'), ('已唤醒', 'awake'), ('继续听', 'awake'),
+                                                         ('收到命令', 'busy'), ('正在识别', 'busy'))]
+                position, state = max(marks)
+                if position >= 0:
+                    self.voice_state = state
                 lines = (self.partial + text).split('\n')
                 self.partial = lines.pop()
                 for line in lines:
@@ -129,11 +148,24 @@ class Program:
 
 class Helper:
     def __init__(self, extra_args):
-        self.programs = {k: Program(k, [sys.executable, '-u', '-B', str(path), *extra_args])
-                         for k, path in PROGRAMS.items()}
+        self.programs = {k: Program(k, [interpreter(k), '-u', '-B', *argv, *extra_args])
+                         for k, argv in PROGRAMS.items()}
+        self.planner = Program('plan_server', [sys.executable, '-u', '-B', str(PLAN_SERVER)])
+
+    def ensure_planner(self):
+        """电脑端规划服务已在运行（本启动器或别处启动）就不重复启动。"""
+        from urllib.request import urlopen
+        try:
+            with urlopen(PLAN_HEALTH, timeout=2) as reply:
+                if b'jjt_pc_planner' in reply.read():
+                    return False
+        except OSError:
+            pass
+        return self.planner.start()
 
     def status(self):
-        return dict(service='jjt-app-launcher/1', programs={k: p.public() for k, p in self.programs.items()})
+        return dict(service='jjt-app-launcher/1', programs={k: p.public() for k, p in self.programs.items()},
+                    planner_running=self.planner.running)
 
     def program(self, fields):
         name = fields.get('program')
@@ -158,7 +190,7 @@ class Helper:
         return self.status()
 
     def stop_all(self):
-        for p in self.programs.values():
+        for p in [*self.programs.values(), self.planner]:
             p.stop()
 
 
@@ -235,8 +267,8 @@ def main():
     parser.add_argument('--host', default='192.168.137.101', help='监听地址（默认网线地址 192.168.137.101）')
     parser.add_argument('--port', type=int, default=8096)
     parser.add_argument('--board', help='允许发请求的开发板网页地址（默认取 pc/lan/lan_config.json 的 board）')
-    parser.add_argument('--runner-board', help='传给三个程序的 --board（本地模拟联调用）')
-    parser.add_argument('--local', action='store_true', help='给三个程序加 --local（不用局域网识别服务，本地模拟联调用）')
+    parser.add_argument('--runner-board', help='传给各程序的 --board（本地模拟联调用）')
+    parser.add_argument('--local', action='store_true', help='给各程序加 --local（不用局域网识别服务，本地模拟联调用）')
     args = parser.parse_args()
     origin = (args.board or lan_config.load()['board']).rstrip('/')
     extra = (['--board', args.runner_board] if args.runner_board else []) + (['--local'] if args.local else [])
@@ -246,6 +278,10 @@ def main():
     except OSError as exc:
         raise SystemExit(f'无法监听 {args.host}:{args.port}（{exc}）。请确认网线已连接、本机有线网卡为 192.168.137.101，且启动器没有重复打开。')
     print(f'电脑端启动器已就绪：http://{args.host}:{args.port}，只接受 {origin} 网页的请求。', flush=True)
+    if helper.ensure_planner():
+        print('[启动器] 已启动电脑端规划服务（纯计算，端口 8095），开发板抓放规划会优先用它。', flush=True)
+    else:
+        print('[启动器] 电脑端规划服务已在运行，未重复启动。', flush=True)
     print('打开开发板应用页面，在页面上开启模式即可自动启动对应程序。保持本窗口打开；关闭窗口会停止所有电脑端程序。', flush=True)
     try:
         server.serve_forever()

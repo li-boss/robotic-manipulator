@@ -149,6 +149,10 @@ class StatefulFake:
         failed=self.failed_joints.get(self.reads,())
         return [dict(id=i,angle=None,read_ok=False,error='synthetic I2C error') if i in failed else
                 dict(id=i,angle=v,read_ok=True,error=None) for i,v in enumerate(self.values,1)]
+    def read_joint(self,joint):
+        # 用户12-18：夹紧后只读6号判断是否夹到。
+        type(self).reads+=1
+        return dict(id=joint,angle=self.values[joint-1],read_ok=True,error=None)
     holds=[]
     def write(self,pairs,hold_ms=None,retries=0):
         import arm

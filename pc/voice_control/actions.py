@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from armlink import BoardError
 from block_vision.run_block_grasp import attempt as grasp_attempt
+from block_vision.run_block_sort import attempt_with_retry as sort_attempt
 from gesture.run_gesture_dance import Debouncer
 from lan.remote_recognizer import RemoteProtocolError, RemoteRecognizeError
 
@@ -216,11 +217,22 @@ class VoiceMode:
 
     # ------------------------------------------------------------ 各命令
     def garbage_sorting(self, text):
-        """垃圾分拣执行接口；完成返回 True，未执行或失败返回 False。"""
-        # TODO: 在此通过 self.client 接入垃圾分拣任务，传入 self.session
-        # 和 text；不得直接写舵机或自动重试。
-        self.log("已识别垃圾分拣指令，执行功能尚未接入")
-        return False
+        """垃圾分拣执行接口；完成返回 True，未执行或失败返回 False。
+
+        2026-12-15 接入方块分类：开发板为本句给出一次性编号（等同在分类会话点一次“开始分类扫描”），
+        之后复用 run_block_sort 的一次完整流程：请求扫描 → 逐帧识别方块 → 提交 → 开发板识别垃圾桶并自动分类。
+        不直接写舵机、不自动重试；分类本身的规划与执行全部在开发板上按会话授权进行。"""
+        if self.detector is None:
+            raise ValueError(
+                "没有可用的方块识别器（检查 pc/lan/lan_config.json 的 block_detect_url）"
+            )
+        mode = self.current()
+        if mode is None or not mode.get("sort"):
+            raise ValueError("当前语音会话没有开启垃圾分拣")
+        request = self.client.voice_sort(self.session, text)["request_id"]
+        self.log("开始垃圾分拣：机械臂扫描并识别方块和垃圾桶")
+        status = sort_attempt(self.client, self.detector, self.session, request, self.log)
+        return status in ("sorted", "scanned")
 
     def dance(self, routine, text):
         result = self.client.voice_dance(self.session, routine, text)

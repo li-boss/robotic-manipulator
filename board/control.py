@@ -344,6 +344,12 @@ class Control:
                 if args['operation'] == 'dance':
                     outcome = self.modes.run_dance(self.factory(cfg, real=self.real), p)
                     return
+                if args['operation'] == 'sort_scan':
+                    outcome = self.modes.run_scan(self.factory(cfg, real=self.real), p)
+                    return
+                if args['operation'] == 'sort_return':
+                    outcome = self.modes.run_return(self.factory(cfg, real=self.real), p)
+                    return
                 if args['operation'] != 'manipulation':
                     raise ValueError('未知操作：' + str(args['operation']))
                 tolerant = self.manipulation.continue_read_failures(args)

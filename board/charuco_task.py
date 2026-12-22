@@ -228,6 +228,10 @@ class Calibration:
     def detect(self, frame, jpeg):
         if hasattr(cv2, 'aruco') and hasattr(cv2.aruco, 'CharucoDetector'):
             return geometry.detect(frame)
+        return self.isolated('charuco_worker.py', dict(jpeg_base64=base64.b64encode(jpeg).decode()), '标定板识别失败')
+
+    def isolated(self, script, payload, failure, timeout=45):
+        """在核对过文件散列的独立 OpenCV（带 aruco）进程里运行识别脚本；不打开相机、不运动。"""
         manifest_path = self.runtime.parent/'manifest.json'
         if not manifest_path.exists():
             raise ValueError('独立ArUco识别组件未安装；没有下发任何运动')
@@ -241,15 +245,14 @@ class Calibration:
         self.register(manifest_path)
         env = os.environ.copy()
         env['PYTHONPATH'] = str(self.runtime)
-        run = subprocess.run([sys.executable, '-B', str(ROOT/'charuco_worker.py')],
-            input=json.dumps(dict(jpeg_base64=base64.b64encode(jpeg).decode())),
-            text=True, capture_output=True, env=env, timeout=45, cwd=ROOT)
+        run = subprocess.run([sys.executable, '-B', str(ROOT/script)],
+            input=json.dumps(payload), text=True, capture_output=True, env=env, timeout=timeout, cwd=ROOT)
         try:
             result = json.loads(run.stdout)
         except ValueError:
             raise ValueError('独立识别进程失败：'+run.stderr[-300:])
         if run.returncode or 'error' in result:
-            raise ValueError('标定板识别失败：'+result.get('error', run.stderr[-300:]))
+            raise ValueError(failure+'：'+result.get('error', run.stderr[-300:]))
         return result['result']
 
     def capture(self, fields):

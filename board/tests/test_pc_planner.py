@@ -51,6 +51,21 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(plan[key], local[key], key)
         self.assertIn('round_trip_seconds', info)
 
+    def test_identical_requests_are_computed_once_even_in_parallel(self):
+        # 用户12-11：分类各颜色并行预取，之后的预览直接取用同一结果。
+        from concurrent.futures import ThreadPoolExecutor
+        client = PcPlanner(self.url)
+        target = cad_tests.target_at(self.cfg, [0, 260], 0)
+        with ThreadPoolExecutor(3) as pool:
+            results = list(pool.map(lambda _: client.plan(self.cfg, self.arms, target, False, self.reference), range(3)))
+        self.assertEqual(sorted(info['cached'] for _, info in results), [False, True, True])
+        self.assertTrue(all(plan == results[0][0] for plan, _ in results))
+        # 不同输入不会命中缓存；规划未通过的结论同样复用（同一份代码的确定性判定）。
+        other = dict(target, block_size_id='other')
+        for _ in range(2):
+            with self.assertRaises(PlanningRejected):
+                client.plan(self.cfg, self.arms, other, False, self.reference)
+
     def test_version_mismatch_and_absent_service_fall_back(self):
         client = PcPlanner(self.url)
         client.digest = '0' * 64
@@ -174,3 +189,22 @@ class FastRejectTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PlannerStatusTests(unittest.TestCase):
+    """网页“规划运算”指示：只读探测，结果缓存，避免每次轮询都连 Mac。"""
+
+    def test_unreachable_is_reported_and_cached(self):
+        from pc_planner import PcPlanner
+        planner = PcPlanner('http://127.0.0.1:1')
+        first = planner.status()
+        self.assertFalse(first['available'])
+        self.assertIn('无法连接', first['reason'])
+        with patch.object(planner, 'health', side_effect=AssertionError('缓存期内不应再次探测')):
+            self.assertIs(planner.status(), first)
+
+    def test_mismatched_code_is_not_available(self):
+        from pc_planner import PcPlanner
+        planner = PcPlanner('http://127.0.0.1:1')
+        with patch.object(planner, '_call', return_value=dict(service='jjt_pc_planner', code_sha256='0' * 64)):
+            self.assertIn('不一致', planner.status()['reason'])

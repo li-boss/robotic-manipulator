@@ -25,7 +25,7 @@ from paths import DATA, MODELS, WEB
 
 PAGES = {'/': 'index.html', '/manipulation': 'manipulation.html', '/calibration': 'calibration.html', '/modes': 'modes.html',
          '/app': 'app.html'}
-SCRIPTS = {'home_ui.js', 'home_dash.js', 'app_ui.js', 'arm3d.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
+SCRIPTS = {'planner_pill.js', 'home_ui.js', 'home_dash.js', 'app_ui.js', 'arm3d.js', 'manipulation_ui.js', 'manipulation_view.js', 'calibration_ui.js', 'modes_ui.js'}
 STYLES = {'theme.css'}
 MESHES = {'base_link.STL', 'link1.STL', 'link2.STL', 'link3.STL', 'link4.STL', 'link5.STL'}
 DISPLAY_MESHES = MODELS / 'display'   # 应用页 3D 显示用的全分辨率紧凑外形；不参与碰撞或运动计算
@@ -78,6 +78,7 @@ def demo_handler(demo):
             '/calibration/status': lambda: calibration.status(),
             '/calibration/export': lambda: calibration.export(),
             '/modes/status': lambda: demo.modes.status(),
+            '/planner/status': lambda: demo.manipulation.planner_status(),
             '/app/model': lambda: app_model(demo),
             # 电脑端只读接口
             '/api/v1/health': lambda: demo.modes.api_health(),
@@ -121,6 +122,7 @@ def demo_handler(demo):
             '/modes/arm': lambda: demo.modes.arm(fields),
             '/modes/disarm': lambda: demo.modes.disarm(fields, source='web'),
             '/modes/grasp/start': lambda: demo.modes.start_grasp(fields),
+            '/modes/sort/start': lambda: demo.modes.start_sort(fields),
             '/modes/dance/presets': lambda: demo.modes.dance_presets(),
             '/modes/dance/preview': lambda: demo.modes.dance_preview(fields),
             '/modes/dance/start': lambda: demo.modes.dance_start(fields),
@@ -133,11 +135,15 @@ def demo_handler(demo):
             '/api/v1/block/frame': lambda: demo.modes.api_block_frame(fields),
             '/api/v1/block/target': lambda: demo.modes.api_block_target(fields),
             '/api/v1/block/report': lambda: demo.modes.api_block_report(fields),
+            '/api/v1/sort/scan': lambda: demo.modes.api_sort_scan(fields),
+            '/api/v1/sort/frames': lambda: demo.modes.api_sort_frames(fields),
+            '/api/v1/sort/detections': lambda: demo.modes.api_sort_detections(fields),
             '/api/v1/gesture': lambda: demo.modes.api_gesture(fields),
             '/api/v1/voice/pose': lambda: demo.modes.api_voice_pose(fields),
             '/api/v1/voice/servo': lambda: demo.modes.api_voice_servo(fields),
             '/api/v1/voice/dance': lambda: demo.modes.api_voice_dance(fields),
             '/api/v1/voice/grasp': lambda: demo.modes.api_voice_grasp(fields),
+            '/api/v1/voice/sort': lambda: demo.modes.api_voice_sort(fields),
             '/api/v1/stop': lambda: demo.modes.disarm(fields, source='pc'),
         }
 

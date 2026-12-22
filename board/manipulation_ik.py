@@ -60,7 +60,12 @@ def refine(robot,q,target,desired,approach,bounds,iterations=5):
     return q
 
 
-def candidates(robot,xyz,yaw,tilt,reference,current,held_wrist=None):
+ALIGNED_OFFSETS=(0,90,180,270)
+FREE_GRASP_OFFSETS=tuple(v for v in range(0,360,15) if v%90)   # 偏离方块边15°/30°/45°的方向
+GRASP_DEVIATION_COST=1.0   # 每偏离方块边1°加1分（约等于1毫米位置误差），保证能对齐时优先对齐
+
+
+def candidates(robot,xyz,yaw,tilt,reference,current,held_wrist=None,offsets=None):
     """Geometry seeds + short correction; no clipping, modulo or altered limits."""
     import arm
     target=np.asarray(xyz,float)/1000;theta=math.radians(tilt)
@@ -85,7 +90,10 @@ def candidates(robot,xyz,yaw,tilt,reference,current,held_wrist=None):
         allowance=robot.cfg['max_position_error_mm']/1000+.035*(abs(tool)+l3+side)+np.linalg.norm(robot.tool[:2,3])
         if math.hypot(yy,zz)>l1+l2+allowance:return []
     choices={}
-    for yaw_offset in (0,90,180,270):
+    # offsets：夹爪方向相对方块边的偏转（见 manipulation_guided.GuidedSearch.options）。
+    if offsets is None:offsets=(0,90,180,270)
+    for yaw_offset in offsets:
+        deviation=abs((yaw_offset+45)%90-45)
         angle=math.radians(yaw+yaw_offset);desired=np.array([math.cos(angle),math.sin(angle)])
         relative=angle-a;wrist=math.atan2(math.sin(relative)/math.cos(S),math.cos(relative))
         roots=[]
@@ -95,6 +103,8 @@ def candidates(robot,xyz,yaw,tilt,reference,current,held_wrist=None):
                 q=robot.offset+np.degrees([a,shoulder,elbow,S-shoulder-elbow,wrist+2*math.pi*winding])/robot.sign
                 if held_wrist is not None:q[4]=held_wrist
                 if np.any(q<bounds[:,0]) or np.any(q>bounds[:,1]):continue
+                # 手腕固定时三种绕圈数得到完全相同的初值，只求解一次（2026-12-15 提速，结果不变）。
+                if any(np.array_equal(q,r) for r,_ in roots):continue
                 roots.append((q,5))
         if robot.cfg['max_position_error_mm']>=2:
             # Wider integer tolerance can admit a legitimate boundary solution
@@ -135,7 +145,7 @@ def candidates(robot,xyz,yaw,tilt,reference,current,held_wrist=None):
                 integer=tuple(int(v) for v in integers[index])
                 # Real target validation stays at the original strict FK entry.
                 robot.fk(list(integer),True)
-                score=float(error[index]+.1*direction[index]+.05*np.linalg.norm(integers[index]-reference))
+                score=float(error[index]+.1*direction[index]+.05*np.linalg.norm(integers[index]-reference)+GRASP_DEVIATION_COST*deviation)
                 if integer not in choices or choices[integer]['score']>score:
                     choices[integer]=dict(q=list(integer),tilt=tilt,score=score,error_mm=float(error[index]))
     return sorted(choices.values(),key=lambda c:(c['score'],c['q']))

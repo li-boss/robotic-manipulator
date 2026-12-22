@@ -56,8 +56,61 @@ class PcPlanner:
             raise PlannerUnavailable('电脑端规划代码与开发板不一致（请两边使用同一版本 board/ 代码）')
         return value
 
+    STATUS_CACHE_S = 5
+
+    def status(self):
+        """网页指示用：最近一次连通检查（最多每5秒真正探测一次）。只读，不规划。"""
+        import threading
+        lock = self.__dict__.setdefault('_status_lock', threading.Lock())
+        with lock:
+            cached = self.__dict__.get('_status')
+            if cached and time.monotonic() - cached[0] < self.STATUS_CACHE_S:
+                return cached[1]
+            try:
+                info = self.health()
+                value = dict(available=True, host=info.get('host'), busy=bool(info.get('busy')))
+            except PlannerUnavailable as exc:
+                value = dict(available=False, reason=str(exc))
+            value.update(url=self.url, checked_at=time.time())
+            self._status = (time.monotonic(), value)
+            return value
+
+    CACHE_S = 900
+
     def plan(self, setup, arms, target, require_path, reference):
-        """返回(电脑端完整计划, 信息)。"""
+        """返回(电脑端完整计划, 信息)。用户12-11：方块分类各颜色并行预取，输入完全相同的请求只算一次
+        （进行中的等待同一结果，15分钟内复用；电脑端连不上不缓存）。"""
+        import copy
+        import hashlib
+        import threading
+        from concurrent.futures import Future
+        key = hashlib.sha256(json.dumps(dict(setup=setup, arms=arms, target=target, require_path=require_path,
+                                             reference=reference), sort_keys=True, ensure_ascii=False,
+                                        allow_nan=False).encode()).hexdigest()
+        lock = self.__dict__.setdefault('_cache_lock', threading.Lock())
+        cache = self.__dict__.setdefault('_cache', {})
+        with lock:
+            now = time.monotonic()
+            for k in [k for k, (t, _) in cache.items() if now - t > self.CACHE_S]:
+                cache.pop(k, None)
+            entry = cache.get(key)
+            owner = entry is None
+            if owner:
+                entry = cache[key] = (now, Future())
+        future = entry[1]
+        if owner:
+            try:
+                future.set_result(self._plan(setup, arms, target, require_path, reference))
+            except PlanningRejected as exc:
+                future.set_exception(exc)
+            except BaseException as exc:
+                with lock:
+                    cache.pop(key, None)
+                future.set_exception(exc)
+        plan, info = future.result()
+        return copy.deepcopy(plan), dict(info, cached=not owner)
+
+    def _plan(self, setup, arms, target, require_path, reference):
         started = time.monotonic()
         info = self.health()
         value = self._call('/plan', dict(code_sha256=self.digest, setup=setup, arms=arms, target=target,

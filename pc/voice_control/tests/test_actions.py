@@ -24,13 +24,26 @@ class ActionDispatchTests(unittest.TestCase):
                                  voice=voice, log=lambda _: None))
         voice.handle.assert_called_once_with('POSE_VERTICAL', '回到竖直姿态')
 
-    def test_garbage_sorting_does_not_submit_unimplemented_action(self):
+    def test_garbage_sorting_needs_sort_enabled_in_the_session(self):
         client, log = Mock(), Mock()
-        voice = VoiceMode(client, log=log)
-        voice.current = Mock(return_value={'busy': False})
+        voice = VoiceMode(client, log=log, detector=Mock())
+        voice.current = Mock(return_value={'busy': False, 'sort': None})
         self.assertFalse(voice.handle('START_GARBAGE_SORTING', '开启垃圾分拣'))
         self.assertEqual(client.mock_calls, [])
-        log.assert_called_once_with('已识别垃圾分拣指令，执行功能尚未接入')
+        log.assert_called_once_with('本句不执行：当前语音会话没有开启垃圾分拣')
+
+    def test_garbage_sorting_starts_one_sort_attempt(self):
+        client, log, detector = Mock(), Mock(), Mock()
+        client.voice_sort.return_value = {'request_id': 'r' * 32}
+        voice = VoiceMode(client, log=log, detector=detector)
+        voice.session = 's' * 32
+        voice.current = Mock(return_value={'busy': False, 'sort': {'min_score': 0.5}})
+        for status, expected in (('sorted', True), ('scanned', True), ('not_submitted', False), ('failed', False)):
+            with self.subTest(status=status), patch('pc.voice_control.actions.sort_attempt', return_value=status) as run:
+                client.voice_sort.reset_mock()
+                self.assertIs(voice.handle('START_GARBAGE_SORTING', '开启垃圾分拣'), expected)
+                client.voice_sort.assert_called_once_with('s' * 32, '开启垃圾分拣')
+                run.assert_called_once_with(client, detector, 's' * 32, 'r' * 32, log)
 
     def test_garbage_sorting_passes_context_once(self):
         client, log = Mock(), Mock()

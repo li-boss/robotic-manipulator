@@ -32,7 +32,7 @@ from paths import WEB
 
 
 class Manipulation:
-    PLAN_COMPUTE_SECONDS=45
+    PLAN_COMPUTE_SECONDS=90  # 用户12-03：实测本地计算约43秒，接近原45秒上限
     POST_STEP_TOLERANCE_DEG=3
 
     def __init__(self,demo,planner=None,pc_planner=None):
@@ -63,6 +63,7 @@ class Manipulation:
     def load(self):
         cfg=json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else defaults()
         cfg.setdefault('cad',None)
+        cfg.setdefault('target_correction',None)
         return cfg
 
     def sha(self):
@@ -125,22 +126,39 @@ class Manipulation:
             self.preview_revision+=1
             self.control.audit(dict(operation='manipulation_capture',moves=0))
             with self.control.hardware():
-                rows=self.control.read_rows(self.control.config())
-                # 只借用原相机取帧方法，不使用原target或任何识别函数。
-                frame,jpeg,sequence,captured=grab_frame(self.demo.camera)
-                after=self.control.read_rows(self.control.config())
-                if rows!=after:raise ValueError('采样期间读数变化，请停稳后重新采样')
-            identifier=uuid.uuid4().hex
-            meta=dict(id=identifier,joints=rows,image_size=[frame.shape[1],frame.shape[0]],
-                camera_sequence=sequence,captured_at=captured,real=self.control.real,
-                jpeg_sha256=hashlib.sha256(jpeg).hexdigest())
-            self.frames.mkdir(parents=True,exist_ok=True)
-            (self.frames/(identifier+'.jpg')).write_bytes(jpeg)
-            (self.frames/(identifier+'.json')).write_text(json.dumps(meta,ensure_ascii=False),encoding='utf-8')
-            self.evidence(identifier)
+                meta,jpeg=self.snapshot()
+            rows=meta['joints']
             return dict(**meta,jpeg_base64=base64.b64encode(jpeg).decode(),
                 link_matrices=[m.tolist() for m in cad_geometry.link_matrices(self.load(),[r['angle'] for r in rows[:5]])],
                 scene=self.scene(),reach_overlay=self.reach_overlay([r['angle'] for r in rows[:5]],meta['image_size']))
+
+    def snapshot(self,min_sequence=None,tolerance=0):
+        """冻结一帧：前后两次六关节真实读数一致才保存。调用方须已持有硬件锁；不运动。
+        min_sequence：只接受相机帧序号不小于该值的画面（扫描时保证是运动停稳后的新画面）。
+        tolerance：方块分类扫描按用户12-11要求允许前后读数相差不超过1°（舵机读数本身跳动），
+        两次读成功/失败须相同；保存拍完后那次读数，拍前读数另记 joints_before。"""
+        rows=self.control.read_rows(self.control.config())
+        # 只借用原相机取帧方法，不使用原target或任何识别函数。
+        frame,jpeg,sequence,captured=grab_frame(self.demo.camera)
+        if min_sequence is not None and sequence<min_sequence:raise ValueError('没有拿到运动停稳后的新画面')
+        after=self.control.read_rows(self.control.config())
+        if tolerance:
+            if (any(a['read_ok']!=b['read_ok'] for a,b in zip(rows,after))
+                    or any(a['read_ok'] and abs(a['angle']-b['angle'])>tolerance for a,b in zip(rows,after))):
+                raise ValueError(f'采样期间读数变化超过{tolerance}°，请停稳后重新采样')
+            before,rows=rows,after
+        elif rows!=after:raise ValueError('采样期间读数变化，请停稳后重新采样')
+        else:before=None
+        identifier=uuid.uuid4().hex
+        meta=dict(id=identifier,joints=rows,image_size=[frame.shape[1],frame.shape[0]],
+            camera_sequence=sequence,captured_at=captured,real=self.control.real,
+            jpeg_sha256=hashlib.sha256(jpeg).hexdigest())
+        if before is not None and before!=rows:meta['joints_before']=before
+        self.frames.mkdir(parents=True,exist_ok=True)
+        (self.frames/(identifier+'.jpg')).write_bytes(jpeg)
+        (self.frames/(identifier+'.json')).write_text(json.dumps(meta,ensure_ascii=False),encoding='utf-8')
+        self.evidence(identifier)
+        return meta,jpeg
 
     def reach_overlay(self,angles,size):
         """冻结画面上的方块中心伸展范围（模型上限，未计碰撞），仅供标注参考。"""
@@ -314,16 +332,34 @@ class Manipulation:
             cfg['camera']['base_to_camera']=fit_extrinsics(cfg,cfg['board']['anchor_pixels'])
             return self.save(dict(setup=cfg,expected_sha256=fields.get('expected_sha256')))
 
-    def target(self,cfg,value):
+    SORT_FRAME_MAX_AGE_MS=900000
+
+    def target(self,cfg,value,start=None):
+        """start：方块分类时回到观察姿态后重新冻结的一帧（起点读数）；定位仍用扫描帧。"""
         meta=self.evidence(value.get('frame_id'))
         if meta['image_size']!=value.get('image_size'):raise ValueError('目标与冻结画面分辨率不符')
         if meta['real']!=self.control.real:raise ValueError('冻结画面与当前控制模式不符')
-        if int(time.time()*1000)-meta['captured_at']>120000:raise ValueError('冻结画面超过120秒，请重新冻结并选点')
+        # 方块分类按用户12-03要求扫描后逐个分类，扫描帧可在本次分类期间使用（上限15分钟）；起点帧仍须120秒内。
+        if int(time.time()*1000)-meta['captured_at']>(self.SORT_FRAME_MAX_AGE_MS if start else 120000):raise ValueError('冻结画面超过有效时间，请重新冻结并选点')
         observation(cfg,self.control.config(),meta['joints'])
         safe=copy.deepcopy(value)
         if cfg.get('cad') is not None:safe['_frame_joint_angles']=[r['angle'] for r in meta['joints'][:5]]
-        if cad_geometry.dynamic_capture(cfg):safe['_start_joint_angles']=[r['angle'] for r in meta['joints']]
-        return locate(cfg,safe),meta
+        if start is not None and start.get('nominal'):
+            # 用户12-11：方块分类以观察姿态按钮的整数目标为共同起点，扫描后各颜色并行规划；
+            # 执行前读数与之相差不超过3°才执行。这是按钮目标，不是读数，也不当作读数保存。
+            if not isinstance(start.get('pose_id'),str):raise ValueError('起点姿态按钮无效')
+            angles=start.get('angles')
+            if not isinstance(angles,list) or len(angles)!=6:raise ValueError('起点姿态按钮须有六个目标')
+            effective=cad_geometry.effective_arms(cfg,self.control.config())
+            safe['_start_pose_id']=start['pose_id']
+            safe['_start_joint_angles']=[arm.angle(effective,i,v) for i,v in enumerate(angles,1)]
+            return locate(cfg,safe),meta
+        if start is not None:
+            if start['real']!=self.control.real or int(time.time()*1000)-start['captured_at']>120000:raise ValueError('起点冻结帧无效或超过120秒')
+            observation(cfg,self.control.config(),start['joints'])
+            safe['_start_frame_id']=start['id']
+        if cad_geometry.dynamic_capture(cfg):safe['_start_joint_angles']=[r['angle'] for r in (start or meta)['joints']]
+        return locate(cfg,safe),(start or meta)
 
     def destination(self,fields):
         with self.control.lock:
@@ -335,6 +371,11 @@ class Manipulation:
             block=np.asarray(cfg['block_size_mm'])
             if not inside(cfg,point[:2],np.linalg.norm(block[:2])/2+cfg['max_position_error_mm']):raise ValueError('固定点超出取放区域')
             return dict(xy_mm=point[:2].tolist())
+
+    def planner_status(self):
+        """网页指示：Mac规划服务是否可用、最近一次规划由谁计算。只读。"""
+        pc=self.pc_planner.status() if self.pc_planner is not None else dict(available=False,reason='开发板启动时未启用电脑端规划')
+        return dict(pc=pc,last=getattr(self,'last_planner',None))
 
     def planning_status(self):
         info=self.planning_info
@@ -405,8 +446,15 @@ class Manipulation:
             for joint,angle in s['joints']:arm.angle(effective,joint,angle)
             arm.timing(dict(effective,motion_ms=s['motion_ms'],settle_ms=s['settle_ms']))
             if 'blend_next_ms' in s and not (type(s['blend_next_ms']) is int and 0<s['blend_next_ms']<s['motion_ms']):raise ValueError('衔接提前量无效')
+        recovery=plan.get('miss_recovery')
+        if recovery is not None:
+            if not isinstance(recovery,dict) or type(recovery.get('threshold')) is not int or not isinstance(recovery.get('steps'),list):raise ValueError('没夹到回退步骤无效')
+            for s in recovery['steps']:
+                for joint,angle in s['joints']:arm.angle(effective,joint,angle)
+                arm.timing(dict(effective,motion_ms=s['motion_ms'],settle_ms=s['settle_ms']))
 
-    def preview(self,fields):
+    def preview(self,fields,start=None):
+        """start 仅供开发板内部的方块分类调用（网页请求无法传入）。"""
         if not self.planning_lock.acquire(blocking=False):raise ValueError('已有计划正在计算，请等待；未重复启动')
         self.planning_info=dict(id=uuid.uuid4().hex,status='running',stage='核对冻结画面与起始姿态',started=time.monotonic())
         try:
@@ -417,16 +465,13 @@ class Manipulation:
                 if not cad_geometry.dynamic_capture(cfg) and fields.get('scene_confirmed') is not True:raise ValueError('请确认底座、桌面、相机和焦距未变，以及现场路径与停止方式')
                 self.check_meshes();self.check_evidence(cfg)
                 if not dry:self.check_path_evidence(cfg)
-                value=copy.deepcopy(fields.get('target'))
-                if not isinstance(value,dict):raise ValueError('请先框选并点选目标')
-                located,meta=self.target(cfg,value)
-                if cfg.get('cad') is not None:value['_frame_joint_angles']=[r['angle'] for r in meta['joints'][:5]]
-                if cad_geometry.dynamic_capture(cfg):value['_start_joint_angles']=[r['angle'] for r in meta['joints']]
+                value,located,meta=self.plan_value(cfg,fields,start)
+                nominal=bool(start and start.get('nominal'))
                 reference=self.planning_reference(cfg)
                 audit_before=self.control.audit(dict(operation='manipulation_planning',moves=0))
                 if self.control.real and arms.get('hardware_ready') is not True:raise ValueError('实机未就绪')
                 with self.control.hardware():
-                    rows=self.start_rows(cfg,arms,meta)
+                    rows=self.start_rows(cfg,arms,meta,value.get('_start_joint_angles') if nominal else None)
                 require_path=not dry and (self.control.real or cfg.get('cad') is None)
             # Pure subprocess math never holds the servo/control lock. Status,
             # manual controls and calibration pages remain responsive.
@@ -449,6 +494,7 @@ class Manipulation:
             # 电脑端计划由同一份代码完成碰撞扫掠，不再与ROS2重复计算。
             if planner_info['source']=='board' and self.planner is not None:planner_info['ros2_parity']=True
             plan['planner']=planner_info
+            self.last_planner=dict(source=planner_info['source'],reason=planner_info.get('reason'),at=time.time())
             self.planning_info.update(stage='核对本地与ROS2计划',progress_file=None)
             if planner_info['source']=='board' and self.planner is not None:
                 if not parallel:remote=self.planner.request(request)
@@ -471,7 +517,7 @@ class Manipulation:
                 # Other manual operations may run while CPU work is isolated.
                 # A finished plan can only be offered from the same real pose.
                 with self.control.hardware():
-                    after=self.start_rows(cfg,arms,meta)
+                    after=self.start_rows(cfg,arms,meta,value.get('_start_joint_angles') if nominal else None)
                     if any(a['read_ok'] and b['read_ok'] and abs(a['angle']-b['angle'])>1 for a,b in zip(after,rows)):
                         raise ValueError('计算期间机械臂姿态已改变，请重新冻结并生成计划')
                 if dry:
@@ -480,7 +526,7 @@ class Manipulation:
                         audit_hashes=audit['hashes'],next_step=0,total=len(plan['steps']),failed=False,
                         real=self.control.real,xy_mm=located['xyz_mm'][:2],receipts=[],reference=reference)
                     response=dict(draft_id=identifier,plan=plan,dry_run=True,scene=self.scene(cfg))
-                else:response=self.pending(args,after,audit,meta,scene=self.scene(cfg))
+                else:response=self.pending(args,after,audit,None if nominal else meta,scene=self.scene(cfg))
             self.planning_info.update(status='completed',stage='计划已生成，等待用户核对',elapsed_seconds=time.monotonic()-self.planning_info['started'])
             return response
         except Exception as exc:
@@ -494,15 +540,53 @@ class Manipulation:
         return (args.get('operation')=='manipulation' and not args.get('step_only') and not args.get('dry_run')
                 and args.get('plan',{}).get('capture_mode')=='joint_snapshot_v1')
 
-    def start_rows(self,cfg,arms,meta):
-        """读取起点；随臂模式下失败关节只记录，成功关节须与冻结读数相差不超过1°。"""
+    NOMINAL_START_TOLERANCE=3
+
+    def start_rows(self,cfg,arms,meta,nominal=None):
+        """读取起点；随臂模式下失败关节只记录，成功关节须与冻结读数相差不超过1°。
+        nominal：方块分类以观察姿态按钮为起点时的六个整数目标，成功读取的关节须相差不超过3°（用户12-11）。"""
         dynamic=cad_geometry.dynamic_capture(cfg)
         rows=self.control.read_rows(arms,allow_failed=dynamic)
         if not dynamic:
             observation(cfg,arms,rows);return rows
+        if nominal is not None:
+            bad=[f'{r["id"]}号读数{r["angle"]}°（按钮{v}°）' for r,v in zip(rows,nominal)
+                 if r['read_ok'] and abs(r['angle']-v)>self.NOMINAL_START_TOLERANCE]
+            if bad:raise ValueError('机械臂不在观察姿态（'+'；'.join(bad)+'），未执行')
+            return rows
         if any(r['read_ok'] and abs(r['angle']-f['angle'])>1 for r,f in zip(rows,meta['joints'])):
             raise ValueError('机械臂已离开冻结时的姿态，请重新冻结并选点')
         return rows
+
+    def plan_value(self,cfg,fields,start=None):
+        """由网页/分类目标构造规划输入（不读舵机、不运动）；预览与并行预取共用，保证两者输入完全相同。"""
+        value=copy.deepcopy(fields.get('target'))
+        if not isinstance(value,dict):raise ValueError('请先框选并点选目标')
+        if '_start_frame_id' in value or '_start_pose_id' in value:raise ValueError('目标含内部字段，已拒绝')
+        if start is not None and not cad_geometry.dynamic_capture(cfg):raise ValueError('方块分类需要随臂定位配置')
+        located,meta=self.target(cfg,value,start)
+        if cfg.get('cad') is not None:value['_frame_joint_angles']=[r['angle'] for r in self.evidence(value['frame_id'])['joints'][:5]]
+        if start is not None and start.get('nominal'):
+            value['_start_pose_id']=start['pose_id']
+            value["_start_joint_angles"]=[int(v) for v in start["angles"]]
+        else:
+            if start is not None:value['_start_frame_id']=start['id']
+            if cad_geometry.dynamic_capture(cfg):value['_start_joint_angles']=[r['angle'] for r in meta['joints']]
+        return value,located,meta
+
+    def prefetch(self,fields,start):
+        """用户12-11：方块分类扫描后，各颜色在电脑端并行规划（与之后预览的输入完全相同，结果由
+        pc_planner 缓存，预览时直接取用）。只做计算；失败不报错，预览时照常处理。"""
+        if self.pc_planner is None or not hasattr(self.pc_planner,'plan'):return
+        try:
+            cfg=self.load();arms=self.control.config()
+            value,_,_=self.plan_value(cfg,fields,start)
+            reference=self.planning_reference(cfg)
+            if reference is None:return
+            require_path=self.control.real or cfg.get('cad') is None
+            self.pc_planner.plan(cfg,arms,value,require_path,reference)
+        except Exception:  # noqa: BLE001  预取只为提速；预览会重新得到同样的结果或错误
+            pass
 
     def pending(self,args,rows,audit,meta=None,**extra):
         token=secrets.token_urlsafe(24)
@@ -561,7 +645,17 @@ class Manipulation:
                 frozen=self.evidence(args['target']['frame_id'])
                 if args['target'].get('_frame_joint_angles')!=[r['angle'] for r in frozen['joints'][:5]]:
                     raise ValueError('相机投影姿态与冻结原始读数不一致')
-                if cad_geometry.dynamic_capture(cfg) and args['target'].get('_start_joint_angles')!=[r['angle'] for r in frozen['joints']]:
+                if args['target'].get('_start_frame_id') is not None:
+                    if not cad_geometry.dynamic_capture(cfg):raise ValueError('方块分类需要随臂定位配置')
+                    frozen=self.evidence(args['target']['_start_frame_id'])
+                pose_id=args['target'].get('_start_pose_id')
+                if pose_id is not None:
+                    # 起点为观察姿态按钮（用户12-11）：按钮目标须未改变。
+                    from saved_states import checked as checked_state
+                    state=next((x for x in self.control.states.status()['states'] if x['id']==pose_id),None)
+                    if state is None or checked_state(self.control.config(),state)['angles']!=args['target'].get('_start_joint_angles'):
+                        raise ValueError('起点观察姿态按钮已改变')
+                elif cad_geometry.dynamic_capture(cfg) and args['target'].get('_start_joint_angles')!=[r['angle'] for r in frozen['joints']]:
                     raise ValueError('起始六关节读数与冻结证据不一致')
             require_path=self.control.real or cfg.get('cad') is None
             reference=self.planning_reference(cfg)
@@ -582,11 +676,18 @@ class Manipulation:
             if s.get('continuous') not in (None,True) or (s.get('continuous') and lead is not None):raise ValueError('连续下发标记无效')
         if not args.get('step_only') and steps and (steps[-1].get('blend_next_ms') is not None or steps[-1].get('continuous')):
             raise ValueError('最后一步不能衔接或连续下发，须停稳回读')
+        recovery=None if args.get('step_only') else args['plan'].get('miss_recovery')
+        if recovery is not None:
+            if type(recovery.get('threshold')) is not int or not recovery.get('steps'):raise ValueError('没夹到检测参数无效')
+            for s in recovery['steps']:
+                for i,v in s['joints']:arm.angle(controller.config,i,v)
+                arm.timing(dict(controller.config,motion_ms=s['motion_ms'],settle_ms=s['settle_ms']))
         tolerate=self.continue_read_failures(args)
         if tolerate:
             # 起点以冻结读数为准；成功读取的关节已在执行前核对不超过1°。
             expected=list(args['plan']['initial_angles'])
-            if any(r['read_ok'] and abs(r['angle']-v)>1 for r,v in zip(p['rows'],expected)):raise ValueError('执行前读数与冻结起点相差超过1度')
+            limit=self.NOMINAL_START_TOLERANCE if (args.get('target') or {}).get('_start_pose_id') else 1
+            if any(r['read_ok'] and abs(r['angle']-v)>limit for r,v in zip(p['rows'],expected)):raise ValueError(f'执行前读数与起点相差超过{limit}度')
         else:expected=[r['angle'] for r in p['rows']]
         receipts=[];sent=0;warnings=[];holding=None
         task=dict(task_id=p['token'],mode='real' if controller.real else 'simulation',source=(args.get('target') or {}).get('source','manual'),
@@ -619,6 +720,16 @@ class Manipulation:
                 for i,v in s['joints']:expected[i-1]=v;self.control.commanded[str(i)]=v
                 if s['label']=='夹持方块':holding=sorted((previous_gripper,expected[5]))
                 elif s['label']=='释放方块':holding=None
+                if s['label']=='夹持方块' and recovery is not None:
+                    # 用户2026-12-18：夹紧目标比夹住方块时大；夹紧后只读6号，接近夹紧目标说明夹空，
+                    # 按规划时已检查的回退步骤张开、抬回取物上方并回到观察姿态，本块结果为“没夹到”。读取失败只记录，按夹到继续。
+                    check=controller.read_joint(6)
+                    self.control.record('grip_check',dict(id=p['token'],step=index,threshold=recovery['threshold'],joint=6,
+                                                         angle=check['angle'],read_ok=check['read_ok'],error=check['error']))
+                    if not check['read_ok']:
+                        warnings.append(dict(step=index,joint=6,error=check['error'],kind='grip_check_failed'))
+                    elif check['angle']>=recovery['threshold']:
+                        return self.run_miss(controller,p,task,recovery,check,receipts,warnings,sent,expected)
                 if blend or flow:
                     receipts.append(dict(step=index,expected=expected.copy(),readings=None,real=controller.real,verified=False,
                                          **(dict(blended=True) if blend else dict(continuous=True)),warnings=[]))
@@ -657,6 +768,29 @@ class Manipulation:
             task.update(status='failed',ended_at=arm.now(),error=str(exc),instructions_sent=sent,verified_steps=sum(r['verified'] for r in receipts),receipts=receipts,read_warnings=warnings)
             self.demo.store.append(task)
             raise
+
+    def run_miss(self,controller,p,task,recovery,check,receipts,warnings,sent,expected):
+        """没夹到（用户12-18）：依次执行规划时已检查的回退步骤（每步停稳），最后回读一次。异常照常停止，不重试。"""
+        for index,s in enumerate(recovery['steps']):
+            if self.control.audit(p['parameters'])['hashes']!=p['audit']['hashes']:raise ValueError('执行期间规则、代码或配置变化')
+            self.control.record('manipulation_sending',dict(id=p['token'],step='miss_'+str(index),command=s))
+            controller.config=dict(controller.config,motion_ms=s['motion_ms'],settle_ms=s['settle_ms'])
+            self.control.note_motion(s['joints'],s['motion_ms'])
+            try:controller.write([tuple(pair) for pair in s['joints']],retries=arm.MAX_WRITE_RETRIES)
+            finally:
+                for retry in getattr(controller,'last_retries',[]):
+                    self.control.record('write_retry',dict(id=p['token'],step='miss_'+str(index),**retry))
+                    warnings.append(dict(step='miss_'+str(index),kind='write_retry',**retry))
+            sent+=1
+            for i,v in s['joints']:expected[i-1]=v;self.control.commanded[str(i)]=v
+            with self.control.lock:self.control.job.update(sent=sent,message=s['label'])
+        rows=self.control.read_rows(controller.config,allow_failed=True)
+        receipts.append(dict(step='miss',expected=expected.copy(),readings=rows,real=controller.real,verified=False,warnings=[]))
+        message=(f'没夹到方块：夹紧后6号读数{check["angle"]}°，达到判定值{recovery["threshold"]}°（夹住时应停在更小的角度）；'
+                 '已张开夹爪、抬起并回到观察姿态')
+        task.update(status='missed',ended_at=arm.now(),instructions_sent=sent,receipts=receipts,read_warnings=warnings,grip_reading=check['angle'])
+        self.demo.store.append(task)
+        return dict(status='missed',task_id=p['token'],sent=sent,verified_steps=0,read_warnings=warnings,grip_reading=check['angle'],message=message)
 
     def validation(self,fields):
         with self.control.lock:

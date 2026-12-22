@@ -2,12 +2,14 @@
 
 默认模拟；只有 Controller(config, real=True) 才导入 Arm_Lib。AGENTS.md 要求新增控制入口
 必须复用本文件，不能直接调用 Arm_Lib 写接口。"""
-from contextlib import contextmanager, redirect_stdout, redirect_stderr
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import io
 import math
 import os
+import sys
+import threading
 import time
 
 
@@ -24,11 +26,51 @@ MAX_WRITE_RETRIES = 2
 WRITE_RETRY_GAP_MS = 30
 
 
+class _ThreadCapture:
+    """按线程分流的输出：调用舵机库的线程写入自己的缓冲区，其他线程照常输出。
+
+    原先用 redirect_stdout 替换全进程的 sys.stdout/stderr，网页服务线程同时写出的访问日志
+    （如“GET /control/status”）会被当作 I2C 诊断，误判为读取/写入失败（2026-12-03 实机日志）。"""
+    def __init__(self, original):
+        self.original = original
+        self.buffers = {}
+
+    def write(self, text):
+        buffer = self.buffers.get(threading.get_ident())
+        return (buffer or self.original).write(text)
+
+    def flush(self):
+        buffer = self.buffers.get(threading.get_ident())
+        return (buffer or self.original).flush()
+
+    def __getattr__(self, name):
+        return getattr(self.original, name)
+
+
+_CAPTURE_LOCK = threading.Lock()
+
+
+def _capture(name):
+    with _CAPTURE_LOCK:
+        stream = getattr(sys, name)
+        if not isinstance(stream, _ThreadCapture):
+            stream = _ThreadCapture(stream)
+            setattr(sys, name, stream)
+        return stream
+
+
 def checked_call(function, *args):
-    """V0.0.5 的 I2C 异常只打印消息；将任何诊断输出视为失败。"""
+    """V0.0.5 的 I2C 异常只打印消息；将本线程调用期间的任何诊断输出视为失败。"""
     diagnostics = io.StringIO()
-    with redirect_stdout(diagnostics), redirect_stderr(diagnostics):
+    streams = [_capture('stdout'), _capture('stderr')]
+    ident = threading.get_ident()
+    for stream in streams:
+        stream.buffers[ident] = diagnostics
+    try:
         result = function(*args)
+    finally:
+        for stream in streams:
+            stream.buffers.pop(ident, None)
     if diagnostics.getvalue().strip():
         raise RuntimeError(diagnostics.getvalue().strip())
     return result
@@ -110,6 +152,16 @@ class Controller:
             if self.real:
                 time.sleep(0.02)
         return results
+
+    def read_joint(self, joint):
+        """只读单个关节（用户2026-12-18：夹紧后只读6号判断是否夹到，减少等待）。失败返回 read_ok=False，不重读。"""
+        try:
+            value = checked_call(self.device.Arm_serial_servo_read, joint) if self.real else 90
+            if not number(value) or not 0 <= value <= HARD_LIMITS[joint][1]:
+                raise RuntimeError(f"无效读数：{value!r}")
+            return dict(id=joint, angle=value, read_ok=True, error=None)
+        except Exception as exc:
+            return dict(id=joint, angle=None, read_ok=False, error=str(exc))
 
     def read(self):
         results = self.read_report()

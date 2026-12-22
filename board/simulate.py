@@ -60,6 +60,7 @@ class SyntheticCamera:
         self.cfg, self.angles = cfg, angles
         self.block_xy = [0.0, 260.0]
         self.block_yaw = 0.0
+        self.sort_scene = None      # 方块分类场景：dict(blocks=[(颜色, xy, yaw)], bins=[(编号, xy, yaw)])
         self.jpeg = self._render(None)
         self.updated = time.monotonic()
 
@@ -71,6 +72,8 @@ class SyntheticCamera:
             cv2.line(image, (0, y), (639, y), (70, 62, 50), 1)
         if self.cfg is None or angles is None:
             cv2.rectangle(image, (299, 295), (341, 337), (40, 210, 245), -1)
+        elif self.sort_scene is not None:
+            draw_sort_scene(image, self.cfg, angles, self.sort_scene)
         else:
             from manipulation_geometry import camera_pose
             k, d, r, t = camera_pose(self.cfg, angles[:5])
@@ -105,7 +108,52 @@ class SyntheticCamera:
             return dict(connected=True, device=self.device, resolution=self.size, message='合成画面（模拟）')
 
 
-def application(root, pc_planner=None):
+SORT_COLORS = {'red': (40, 40, 220), 'yellow': (40, 210, 245), 'blue': (200, 90, 30), 'green': (60, 170, 50)}
+# 合成分类场景（毫米，底座坐标）：四个垃圾桶标记与四个颜色方块，分布在前方左右两侧。
+DEFAULT_SORT_SCENE = dict(
+    bins=[(90, [-150, 225], 10), (91, [-55, 300], -5), (92, [70, 295], 20), (93, [165, 215], 0)],
+    blocks=[('red', [95, 215], 15), ('yellow', [-20, 230], 0), ('blue', [-110, 160], 30), ('green', [20, 175], -10)])
+
+
+def _project(cfg, angles, world):
+    from manipulation_geometry import camera_pose
+    k, d, r, t = camera_pose(cfg, angles[:5])
+    world = np.asarray(world, float)
+    if not np.all((r @ world.T + t[:, None])[2] > 1):
+        return None
+    return cv2.projectPoints(world, cv2.Rodrigues(r)[0], t, k, d)[0].reshape(-1, 2)
+
+
+def _square(xy, yaw, half, z):
+    a = np.radians(yaw)
+    rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    corners = np.array([[-half, half], [half, half], [half, -half], [-half, -half]]) @ rot.T + xy
+    return np.c_[corners, np.full(4, z)]
+
+
+def draw_sort_scene(image, cfg, angles, scene, marker_mm=60.0):
+    """把垃圾桶标记（带白边，平贴桌面）和方块顶面画进合成画面；只用于模拟与测试。"""
+    dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_100)
+    size = 240                                   # 标记图 240 像素 = 60 毫米，四周各加 10 毫米白边
+    pad = int(size * 10 / marker_mm)
+    for identifier, xy, yaw in scene['bins']:
+        tile = cv2.copyMakeBorder(cv2.aruco.generateImageMarker(dictionary, identifier, size), pad, pad, pad, pad,
+                                  cv2.BORDER_CONSTANT, value=255)
+        px = _project(cfg, angles, _square(xy, yaw, marker_mm / 2 + 10, cfg['table_z_mm']))
+        if px is None:
+            continue
+        n = tile.shape[0] - 1
+        h = cv2.getPerspectiveTransform(np.float32([[0, 0], [n, 0], [n, n], [0, n]]), np.float32(px))
+        warped = cv2.warpPerspective(cv2.cvtColor(tile, cv2.COLOR_GRAY2BGR), h, (image.shape[1], image.shape[0]))
+        mask = cv2.warpPerspective(np.full_like(tile, 255), h, (image.shape[1], image.shape[0])) > 0
+        image[mask] = warped[mask]
+    for color, xy, yaw in scene['blocks']:
+        px = _project(cfg, angles, _square(xy, yaw, 15, cfg['table_z_mm'] + 30))
+        if px is not None:
+            cv2.fillConvexPoly(image, np.rint(px).astype(np.int32), SORT_COLORS[color])
+
+
+def application(root, pc_planner=None, sort_scene=False):
     """在 root 临时目录里搭一套完整的合成配置并返回 Demo。
 
     pc_planner 给出时同时接入合成九点参考（仅测试用），使抓放走“电脑端计算 + 开发板轻量核对”。"""
@@ -124,7 +172,12 @@ def application(root, pc_planner=None):
                 motion_ms=1000, teaching_stage='', updated_at='synthetic', path_verified=False)
     other = dict(id='1' * 32, name='模拟其他姿态', angles=[90, 100, 60, 60, 130, 90], order=[6, 1, 2, 3, 4, 5], motion_ms=1000,
                  teaching_stage='', updated_at='synthetic', path_verified=False)
-    (data / 'manual_states.json').write_text(json.dumps(dict(version=1, states=[base, other]), ensure_ascii=False), encoding='utf-8')
+    observe = dict(id='2' * 32, name='模拟观察姿态', angles=list(start), order=[6, 5, 4, 3, 2, 1], motion_ms=1000,
+                   teaching_stage='', updated_at='synthetic', path_verified=False)
+    # 用户12-03：近距离观察姿态（方块分类第二个扫描姿态）。
+    near = dict(id='3' * 32, name='模拟近距离观察', angles=[90, 100, 10, 10, 90, 90], order=[6, 5, 4, 3, 2, 1], motion_ms=1000,
+                teaching_stage='', updated_at='synthetic', path_verified=False)
+    (data / 'manual_states.json').write_text(json.dumps(dict(version=1, states=[base, other, observe, near]), ensure_ascii=False), encoding='utf-8')
     SimFake.values, SimFake.calls = start.copy(), []
     camera = SyntheticCamera()
     demo = Demo(camera, data_dir=data, real_control=False, planner=None)
@@ -142,6 +195,8 @@ def application(root, pc_planner=None):
         demo.nine_point = SimpleNamespace(load=lambda: json.loads(json.dumps(teaching)), bound=lambda setup: None)
         demo.manipulation.pc_planner = pc_planner
     camera.cfg, camera.angles = cfg, (lambda: list(SimFake.values))
+    if sort_scene:
+        camera.sort_scene = json.loads(json.dumps(DEFAULT_SORT_SCENE))
     camera.refresh()
     # 抓放成功后把方块挪到放置点，方便连续联调。
     original = demo.manipulation.run
@@ -161,6 +216,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8092)
     parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--sort-scene', action='store_true', help='合成画面改为方块分类场景（四个垃圾桶标记 + 红黄蓝绿四个方块）')
     parser.add_argument('--pc-planner', metavar='URL', help='联调电脑端规划服务，例如 http://127.0.0.1:8095（同时启用合成九点参考）')
     args = parser.parse_args()
     planner = None
@@ -168,7 +224,7 @@ def main():
         from pc_planner import PcPlanner
         planner = PcPlanner(args.pc_planner)
     with tempfile.TemporaryDirectory(prefix='arm_simulation_') as folder:
-        demo = application(Path(folder), planner)
+        demo = application(Path(folder), planner, sort_scene=args.sort_scene)
         handler = demo_handler(demo)
         handler.log_message = lambda self, *a: None
         server = ThreadingHTTPServer((args.host, args.port), handler)

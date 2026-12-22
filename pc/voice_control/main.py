@@ -1,6 +1,7 @@
 """语音控制正式入口：python -m pc.voice_control.main。
 
 先在开发板网页 /modes 预览并开启语音控制会话。每句话最多提交一次动作。
+--listen：语音助手方式，麦克风常开，说“你好小智”唤醒后再说命令（也可一口气说“你好小智，开始垃圾分拣”）。
 """
 import argparse
 from pathlib import Path
@@ -48,6 +49,8 @@ def main():
     source.add_argument('--wav', type=Path, nargs='+', help='依次处理这些 WAV 文件后退出')
     source.add_argument('--text', action='store_true', help='跳过语音识别，直接输入文字')
     source.add_argument('--mic', action='store_true', help='按回车开始和结束麦克风录音（默认）')
+    source.add_argument('--listen', action='store_true', help='麦克风常开，说“你好小智”唤醒后再说命令')
+    parser.add_argument('--no-reply', action='store_true', help='--listen 唤醒后不用语音回应“我在”')
     parser.add_argument('--config', default=str(lan_config.PATH), help='局域网地址配置文件（默认 pc/lan/lan_config.json）')
     parser.add_argument('--board', help='开发板地址（默认取配置文件 board）')
     parser.add_argument('--local', action='store_true', help='不用局域网识别服务，改用本机 --detector / --recognizer')
@@ -100,7 +103,9 @@ def main():
     client.wait_for_mode(KIND, log=log)
     voice.current()
     try:
-        for origin, item in utterances(args, log):
+        if args.listen:
+            listen(asr, client, log, classifier, voice, reply=not args.no_reply)
+        for origin, item in utterances(args, log) if not args.listen else ():
             log(f'[{origin}]')
             run_once(item, asr, client, log, classifier=classifier, voice=voice, is_text=args.text)
     except StopProgram as exc:
@@ -116,6 +121,36 @@ def main():
             close = getattr(thing, 'close', None)
             if close:
                 close()
+
+
+def listen(asr, client, log, classifier, voice, reply=True):
+    """语音助手方式：常开麦克风，唤醒词之后的一句交给 run_once（文字），每句最多一次动作。"""
+    import soundfile as sf
+    from pc.voice_control.wake import Listener, WakeLoop, speak
+    listener = Listener()
+    log(f'麦克风已打开（{listener.rate} Hz），自动按停顿切句')
+    with tempfile.TemporaryDirectory(prefix='voice_control_') as folder:
+        path = Path(folder) / 'utterance.wav'
+
+        def transcribe(samples):
+            sf.write(path, samples, listener.rate, subtype='PCM_16')
+            log('正在识别……')
+            return asr.transcribe(path).strip()
+
+        def handle(text):
+            run_once(text, None, client, log, classifier=classifier, voice=voice, is_text=True)
+
+        loop = WakeLoop(transcribe, handle, log, reply=lambda text: speak(text, reply), flush=listener.flush)
+        loop.segmenting = lambda: listener.segmenter.active     # 正在说一句时不算“没说话”
+        loop.sleeping()
+        try:
+            for started, samples in listener.utterances():
+                if listener.errors:
+                    log('音频流提示：' + '; '.join(listener.errors))
+                    listener.errors.clear()
+                loop.step(started, samples)
+        finally:
+            listener.close()
 
 
 class _Lazy:

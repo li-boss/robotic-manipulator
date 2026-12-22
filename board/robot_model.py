@@ -13,6 +13,11 @@ import arm
 MODEL = Path(__file__).parent / 'models/course/dofbot.urdf'
 
 
+# 模型碰撞检查余量：整臂伸展长度 × 该角度的弧度（约等于1号关节转过该角度时末端的位移）。
+# 原为1.25°（约9.7毫米）；用户2026-12-11要求减半为0.625°（约4.9毫米），以便扩大可夹取范围。
+COLLISION_MARGIN_DEG = 0.625
+
+
 def arm_fingerprint(arms):
     """机械臂配置（arm_config.json 内容）的 SHA256，用于把计划绑定到配置版本。"""
     return hashlib.sha256(json.dumps(arms, sort_keys=True, allow_nan=False).encode()).hexdigest()
@@ -198,7 +203,7 @@ class Robot:
         # 校验实际单舵机顺序及其中间扫掠；不假定write会同步运动。
         q=np.asarray(start,float)
         reach=sum(np.linalg.norm(x[0][:3,3])*1000 for x in self.joints)+np.linalg.norm(self.tool[:3,3])*1000
-        margin=reach*math.radians(1.25)
+        margin=reach*math.radians(COLLISION_MARGIN_DEG)
         self.collision(q.tolist(),carried,margin)
         for i,target in enumerate(end):
             arm.angle(self.arm,i+1,target)

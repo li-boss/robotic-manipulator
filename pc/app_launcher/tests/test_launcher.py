@@ -84,6 +84,27 @@ class LauncherTests(unittest.TestCase):
             time.sleep(.05)
         self.assertEqual(self.helper.programs['voice_control'].public()['voice_state'], 'recording')
 
+    def test_listen_mode_markers_set_voice_state(self):
+        program = launcher.Program('voice_control', [sys.executable, '-u', '-c',
+            "import time\nfor t in ('等待唤醒：说“你好小智”','识别文字：你好小志；已唤醒，请在8秒内说命令','收到命令：开始垃圾分拣'):\n"
+            "    print(t, flush=True); time.sleep(.3)\ntime.sleep(5)"])
+        program.start()
+        try:
+            seen, deadline = [], time.time() + 4
+            while time.time() < deadline and len(seen) < 3:
+                state = program.public()['voice_state']
+                if state and (not seen or seen[-1] != state):
+                    seen.append(state)
+                time.sleep(.02)
+            self.assertEqual(seen, ['sleeping', 'awake', 'busy'])
+        finally:
+            program.stop()
+
+    def test_voice_program_uses_the_new_voice_control_entry(self):
+        command = launcher.Helper(['--board', BOARD]).programs['voice_control'].command
+        self.assertEqual(command[1:], ['-u', '-B', '-m', 'pc.voice_control.main', '--listen', '--board', BOARD])
+        self.assertEqual(command[0], launcher.interpreter('voice_control'))
+
     def test_voice_press_needs_running_program(self):
         self.assertEqual(self.call('/voice/press', {})[0], 400)
 

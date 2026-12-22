@@ -2,7 +2,7 @@
 main{max-width:1200px}
 .tabs{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}.tabs button{flex:1 1 160px;padding:12px;font-size:15px;margin:0;background:var(--panel);color:var(--fg);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--rim),0 14px 30px -20px var(--shadow)}.tabs button:hover:not(:disabled){background:var(--raised)}.tabs button.on,.tabs button.on:hover:not(:disabled){background:var(--accent);color:#fff;border-color:var(--accent)}
 button.go{font-size:16px;padding:12px 20px}.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}table{font-size:13px}
-#notice{color:var(--warn-text)}.live{border-left:4px solid var(--ok)}.check label{display:flex;gap:8px;align-items:flex-start}.check input{width:auto;margin-top:5px}
+#notice{color:var(--warn-text)}#sortResult svg{width:100%;max-width:560px;height:auto;display:block;margin:8px 0;background:var(--raised);border-radius:12px}.live{border-left:4px solid var(--ok)}.check label{display:flex;gap:8px;align-items:flex-start}.check input{width:auto;margin-top:5px}
 @media(max-width:700px){.row{grid-template-columns:minmax(0,1fr)}}
 </style><body>
 <nav class="rail" aria-label="页面"><a class="logo" href="/" aria-label="控制台首页"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 20h8M9 20v-5l5-6 4 3"/><circle cx="9" cy="15" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg></a>
@@ -11,17 +11,20 @@ button.go{font-size:16px;padding:12px 20px}.row{display:grid;grid-template-colum
 <a class="navbtn" href="/modes" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/></svg>模式</a>
 <a class="navbtn" href="/calibration"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/></svg>标定</a><a class="navbtn" href="/app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>应用</a></nav>
 <main>
-<header class="topbar"><h1>识别模式</h1><span class="pill" id="mode">连接中</span><nav><a href="/">← 控制台</a></nav></header>
+<header class="topbar"><h1>识别模式</h1><span class="pill" id="mode">连接中</span><span class="pill" id="plannerPill" title="抓放规划由 Mac 还是开发板计算">规划运算：检查中</span><nav><a href="/">← 控制台</a></nav></header>
 <p class="muted">模型跑在电脑上，经网线把识别结果发给开发板。开启模式前，电脑端的任何运动请求都会被拒绝。</p>
 
+<section class="panel" id="lastSort" hidden></section>
 <section class="panel live" id="sessionPanel" hidden><h2>当前会话 <small id="sessionKind"></small></h2>
 <p id="sessionText"></p>
+<div id="sortBox" hidden><button id="startSort" class="go">开始分类扫描（完整一次）</button>
+<p id="sortState" class="muted"></p><div id="sortProgress"></div><div id="sortResult"></div></div>
 <div id="graspBox" hidden><button id="startGrasp" class="go">开始识别夹取（完整一次）</button>
 <p id="graspState" class="muted"></p><p id="graspResult"></p></div>
 <button class="stop" id="disarm">关闭模式（停止后续动作）</button>
 <p class="muted">关闭只停止后续下发；已发给舵机的动作无法撤回，网页不是硬件急停。</p></section>
 
-<div class="tabs"><button id="tabBlock" class="on">方块识别自动抓取</button><button id="tabDance">表情手势跳舞</button><button id="tabVoice">语音控制</button></div>
+<div class="tabs"><button id="tabBlock" class="on">方块识别自动抓取</button><button id="tabDance">表情手势跳舞</button><button id="tabVoice">语音控制</button><button id="tabSort">方块分类</button></div>
 
 <section class="panel" id="blockPanel"><h2>方块识别自动抓取</h2>
 <p class="muted">开启后机械臂不会自己开始。每点一次上方的“开始识别夹取”，电脑端程序做一次完整流程：冻结一帧（含六关节真实读数）→ 识别方块 → 把方块在图中的位置发回 → 开发板定位、完整检查路径后执行。没找到方块、识别出错或规划未通过时只报告结果，不自动重试，再点一次即可。</p>
@@ -42,7 +45,7 @@ button.go{font-size:16px;padding:12px 20px}.row{display:grid;grid-template-colum
 <button id="dancePreview">预览本次会话参数（不运动）</button></section>
 
 <section class="panel" id="voicePanel" hidden><h2>语音控制</h2>
-<p class="muted">开启后，Mac 上的语音程序（<code>python -m pc.voice_control.main</code>）每听到一句命令，最多触发一次下面列出的动作：回到竖直/观察姿态、把某个舵机转到某个整数角度、跳舞、抓方块（说一次就做一次完整的冻结→识别→规划→执行，不用再点按钮），以及“开始表情/手势识别”后由识别结果触发跳舞。所有动作合计不超过最多次数。</p>
+<p class="muted">开启后，Mac 上的语音程序（<code>python -m pc.voice_control.main --listen</code>，先说“你好小智”唤醒）每听到一句命令，最多触发一次下面列出的动作：回到竖直/观察姿态、把某个舵机转到某个整数角度、跳舞、抓方块（说一次就做一次完整的冻结→识别→规划→执行，不用再点按钮），以及“开始表情/手势识别”后由识别结果触发跳舞。所有动作合计不超过最多次数。</p>
 <div class="row"><label>“竖直姿态”用哪个姿态按钮（也是跳舞起始姿态）<select id="voiceVertical"></select></label>
 <label>“观察姿态”用哪个姿态按钮<select id="voiceObserve"></select></label>
 <label>“N号舵机转到X度”每次用时（ms，500～10000）<input id="voiceServoMs" type="number" min="500" max="10000" step="100" value="1000"></label></div>
@@ -53,11 +56,28 @@ button.go{font-size:16px;padding:12px 20px}.row{display:grid;grid-template-colum
 <div class="row" id="voiceGraspRow"><label>抓方块任务<select id="voiceTaskMode"><option value="pick_place">夹取并放到固定点</option><option value="pickup">只夹取并抬升（每会话 1 次，结束保持夹持）</option></select></label>
 <label>放置点<select id="voiceDestination"></select></label>
 <label>检测置信度下限（0～1）<input id="voiceMinScore" type="number" min="0" max="1" step="0.05" value="0.5"></label></div>
+<div class="check"><label><input type="checkbox" id="voiceSort"> 允许语音“垃圾分拣”（方块分类：扫描、识别后自动把方块放进对应垃圾桶；观察姿态用上面的“观察姿态”按钮）</label></div>
+<div class="row" id="voiceSortRow" hidden><label>近距离观察姿态（可选）<select id="voiceSortNear"></select></label>
+<label>观察姿态扫描 1 号角度（逗号分隔，最多 13 个）<input id="voiceSortAngles" value="10,30,50,70,90,110,130,150,170"></label><label>近距离姿态扫描 1 号角度（与上面错开，避免桶在两个姿态都被切在画面边缘）<input id="voiceSortNearAngles" value="0,15,30,45,60,75,90,105,120,135,150,165,180"></label>
+<label>每次转动用时（ms，500～10000）<input id="voiceSortMs" type="number" min="500" max="10000" step="100" value="600"></label>
+<label>方块检测置信度下限（0～1）<input id="voiceSortScore" type="number" min="0" max="1" step="0.05" value="0.5"></label></div>
 <button id="voicePreview">预览本次会话参数（不运动）</button></section>
+
+<section class="panel" id="sortPanel" hidden><h2>方块分类</h2>
+<p class="muted">四个垃圾桶是打印的 ArUco 标记（红→90，黄→91，蓝→92，绿→93），可以随意摆放。开启后每点一次上方的“开始分类扫描”，Mac 上的 <code>pc/block_vision/run_block_sort.py</code> 做一次：机械臂在观察姿态只转 1 号关节，依次停在下面的角度各拍一张（含六关节真实读数），最后 1 号回到观察姿态 → 开发板识别垃圾桶标记、电脑端识别方块颜色和位置 → 方块和对应垃圾桶都找到的颜色，开发板逐个完整规划并自动夹起放到桶上（找到几个分几个，规划未通过的跳过），每个放完回到观察姿态。<b>机械臂会抓取运动，请确认周围安全；其他方块与桶未作为障碍建模，请彼此留出间距。</b>点开始后机械臂会先自动回到所选观察姿态（同观察姿态按钮）。</p>
+<div class="row"><label>观察姿态（首页保存的姿态按钮）<select id="sortObserve"></select></label>
+<label>近距离观察姿态（可选）<select id="sortNear"></select></label>
+<label>观察姿态扫描 1 号角度（逗号分隔，最多 13 个）<input id="sortAngles" value="10,30,50,70,90,110,130,150,170"></label><label>近距离姿态扫描 1 号角度（与上面错开，避免桶在两个姿态都被切在画面边缘）<input id="sortNearAngles" value="0,15,30,45,60,75,90,105,120,135,150,165,180"></label>
+<label>每次转动用时（ms，500～10000）<input id="sortMs" type="number" min="500" max="10000" step="100" value="600"></label></div>
+<div class="row"><label>最多扫描次数<input id="sortMax" type="number" min="1" max="20" value="5"></label>
+<label>方块检测置信度下限（0～1）<input id="sortScore" type="number" min="0" max="1" step="0.05" value="0.5"></label>
+<label>会话有效期（分钟）<input id="sortExpires" type="number" min="1" max="60" value="10"></label></div>
+<div class="row"><label class="check"><input type="checkbox" id="sortScanOnly"> 只扫描（标定用：不需要电脑端识别程序，扫完只保存画面，不识别、不分类）</label></div>
+<button id="sortPreview">预览本次会话参数（不运动）</button></section>
 
 <section class="panel" id="offerPanel" hidden><h2>核对后开启</h2><div id="offer"></div>
 <div class="check"><label><input type="checkbox" id="confirm"> <span id="confirmText"></span></label></div>
 <button id="arm" disabled>开启模式（授权以上有限次数动作）</button> <button id="cancel">取消</button></section>
 <p id="notice" role="status"></p>
 <details class="panel"><summary>最近会话</summary><pre id="history"></pre></details>
-</main><script src="/modes_ui.js"></script></body></html>
+</main><script src="/modes_ui.js"></script><script src="/planner_pill.js"></script></body></html>

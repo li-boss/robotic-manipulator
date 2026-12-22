@@ -40,7 +40,7 @@ class RosClient:
                 if publisher.get_subscription_count()==0:raise ValueError('ROS2规划服务未连接，未发送运动')
                 message=String();message.data=json.dumps(dict(id=identifier,input=data))
                 publisher.publish(message)  # 一次请求；不重发。
-                deadline=time.monotonic()+30
+                deadline=time.monotonic()+90  # 用户12-03：开发板本地与ROS2并行计算约45秒，30秒不够
                 while not result and time.monotonic()<deadline:executor.spin_once(timeout_sec=.1)
                 if not result:raise ValueError('ROS2规划超时；未发送运动')
                 value=result[0]

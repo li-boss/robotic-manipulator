@@ -57,7 +57,7 @@ if args.enable_ros_planner:
 log_path = logs / 'server.log'
 with log_path.open('ab') as log:
     command = [sys.executable, '-u', '-B', str(BOARD / 'server.py'), '--host', args.host, '--port', str(PORT),
-               '--device', '/dev/video0']
+               '--device', 'auto']   # 摄像头按固定名字查找，USB 重连后自动恢复
     if args.enable_real_control:
         command.append('--enable-real-control')
     if not args.enable_ros_planner:

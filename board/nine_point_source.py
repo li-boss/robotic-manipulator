@@ -156,5 +156,9 @@ class NinePointSource:
         if setup.get('mapping_mode') == 'reported_cards':
             source = self.reported_source(setup)
             saved = {k: v for k, v in setup.get('reported_mapping', {}).items() if k != 'fit'}
-            if source != saved:
+            # 用户2026-12-04实测：新存一个无关的姿态按钮（近距离观察）就让整个姿态文件指纹变化、九点资料失效。
+            # 九点引用的每个按钮已在 reported_source 中逐个与保存值比对（目标、顺序、用时、阶段、夹爪），
+            # 其结果完整写在 samples 里；这里不再比较整个姿态文件的指纹，其余（照片、中心、卡片、目标、顺序）照旧全部比较。
+            ignore = ('states_sha256',)
+            if {k: v for k, v in source.items() if k not in ignore} != {k: v for k, v in saved.items() if k not in ignore}:
                 raise ValueError('九点照片、中心、目标或顺序已改变，九点资料失效')

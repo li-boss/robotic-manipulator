@@ -361,3 +361,40 @@ class DynamicTaskTests(cad_tests.CadTaskTests):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class GripMissTests(DynamicTaskTests):
+    __test__ = True
+    """用户2026-12-18：夹紧后读6号，接近夹紧目标判定没夹到，执行规划时已检查的回退步骤后结束为 missed。"""
+
+    def plan_or_skip(self):
+        target, _ = self.fresh_target()
+        p = self.task.preview({'target': target})
+        plan = p['parameters']['plan']
+        if not plan.get('miss_recovery'):
+            # 夹具不是九点引导规划：注入一组回退步骤，只验证执行逻辑（跳过指纹核对）。
+            closed = next(s['joints'][0][1] for s in plan['steps'] if s['label'] == '夹持方块')
+            plan['miss_recovery'] = dict(threshold=closed - 2, steps=[
+                dict(label='没夹到：张开夹爪', joints=[[6, plan['steps'][0]['joints'][-1][1]]], motion_ms=800, settle_ms=300),
+                dict(label='没夹到：回到观察姿态', joints=[[j, v] for j, v in enumerate(plan['initial_angles'][:5], 1)],
+                     motion_ms=1500, settle_ms=300)])
+            patcher = patch.object(self.task, 'validate_execution', lambda p: None)
+            patcher.start(); self.addCleanup(patcher.stop)
+        return p, plan
+
+    def test_empty_grip_runs_recovery_and_reports_missed(self):
+        p, plan = self.plan_or_skip()
+        self.c.execute({'token': p['token'], 'confirmed': True}); self.wait_done()
+        self.assertEqual(self.c.job['status'], 'missed', self.c.job)
+        grip = next(i for i, s in enumerate(plan['steps']) if s['label'] == '夹持方块')
+        expected = [[tuple(x) for x in s['joints']] for s in plan['steps'][:grip + 1]] + \
+                   [[tuple(x) for x in s['joints']] for s in plan['miss_recovery']['steps']]
+        self.assertEqual(StatefulFake.calls, expected)
+        self.assertIn('没夹到', self.c.job['message'])
+
+    def test_blocked_grip_continues_whole_plan(self):
+        p, plan = self.plan_or_skip()
+        StatefulFake.blocked_gripper = plan['miss_recovery']['threshold'] - 5
+        self.c.execute({'token': p['token'], 'confirmed': True}); self.wait_done()
+        self.assertEqual(self.c.job['status'], 'completed', self.c.job)
+        self.assertEqual(len(StatefulFake.calls), len(plan['steps']))

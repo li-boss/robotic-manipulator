@@ -132,6 +132,12 @@ class ReferenceTests(unittest.TestCase):
         self.target.update(task_mode='pick_place',destination=dict(kind='fixed',name='drop'))
         plan=build_plan(self.cfg,self.arms,self.target,False,reference=reference)
         self.assertLessEqual(plan['placement_error_mm'],8.)
+        # 用户2026-12-15：释放高度单独限制在释放间隙±3毫米内（8毫米位置容差只约束水平与总距离）。
+        from manipulation_guided import RELEASE_HEIGHT_TOLERANCE_MM
+        self.assertLessEqual(abs(plan['release_height_error_mm']),RELEASE_HEIGHT_TOLERANCE_MM)
+        # 用户2026-12-15实测：取物上方与接近抓取的手腕不同会在下降时转动夹爪碰歪方块；两者须一致。
+        stages={s['label']:s['angles'] for s in plan['reference']['stages']}
+        self.assertEqual(stages['到取物上方'][4],stages['接近抓取'][4])
         self.assertEqual(plan['reference']['position_tolerance_mm'],8.)
         self.assertTrue(all(s['position_error_mm']<=8 for s in plan['reference']['stages']))
 

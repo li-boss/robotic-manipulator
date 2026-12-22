@@ -71,6 +71,7 @@ details>summary{padding:2px 0}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 12px;border-radius:99px;font-size:12.5px;font-weight:500;
   border:1px solid var(--line-strong);background:var(--raised);color:var(--fg);white-space:nowrap;vertical-align:middle}
 .pill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
+#plannerPill.ok::before{background:var(--ok)}#plannerPill.bad::before{background:var(--danger)}
 
 /* 按钮：普通 / 次要 / 运动 / 停止 */
 button{font:inherit;font-weight:500;border:0;border-radius:9px;padding:8px 14px;margin:3px 6px 3px 0;

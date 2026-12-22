@@ -155,3 +155,39 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckedCallTests(unittest.TestCase):
+    def test_own_diagnostics_fail_but_other_threads_output_does_not(self):
+        import sys
+        import threading
+        with self.assertRaisesRegex(RuntimeError, 'I2C error'):
+            arm.checked_call(lambda: print('I2C error'))
+        with self.assertRaisesRegex(RuntimeError, 'bus'):
+            arm.checked_call(lambda: sys.stderr.write('bus fault\n'))
+        started, release = threading.Event(), threading.Event()
+
+        def slow_read():
+            started.set()
+            release.wait(2)
+            return 88
+        result = {}
+        worker = threading.Thread(target=lambda: result.setdefault('v', arm.checked_call(slow_read)))
+        worker.start()
+        started.wait(2)
+        # 网页服务线程在舵机读取期间写访问日志，不能被当作 I2C 诊断。
+        sys.stderr.write('')
+        print('', end='')
+        sys.stderr.write('127.0.0.1 - - "GET /control/status HTTP/1.1" 200 -\n')
+        release.set()
+        worker.join(2)
+        self.assertEqual(result.get('v'), 88)
+
+
+class CameraDeviceTests(unittest.TestCase):
+    def test_explicit_device_is_kept_and_auto_falls_back(self):
+        from unittest.mock import patch
+        import camera
+        self.assertEqual(camera.resolve_device('/dev/video3'), '/dev/video3')
+        with patch.object(camera.Path, 'is_dir', return_value=False):
+            self.assertEqual(camera.resolve_device('auto'), '/dev/video0')

@@ -103,6 +103,35 @@ class BoardClient:
         return self._request('/api/v1/block/report', dict(session_id=session_id, request_id=request_id,
                                                           message=message))
 
+    # ------------------------------------------------------------ 方块分类：扫描识别（用户12-03）
+    def sort_scan(self, session_id, request_id):
+        """开始一次分类扫描（会话授权的有限转动：只转1号关节，各角度冻结一帧）。返回 job 信息。
+
+        request_id 来自 mode()['grasp_request']：用户在 /modes 每点一次“开始分类扫描”给一个，只能用一次。"""
+        return self._request('/api/v1/sort/scan', dict(session_id=session_id, request_id=request_id), timeout=30)
+
+    def sort_frames(self, session_id, request_id):
+        """取本次扫描的全部冻结画面，返回 ([(joint1, Frame)], 扫描警告)。不运动。"""
+        r = self._request('/api/v1/sort/frames', dict(session_id=session_id, request_id=request_id), timeout=60)
+        frames = [(f['joint1'], Frame(frame_id=f['frame_id'], jpeg=base64.b64decode(f['jpeg_base64']),
+                                      image_size=tuple(f['image_size']), joints=f['joints']))
+                  for f in r['frames']]
+        return frames, r.get('warnings', [])
+
+    def sort_frames_since(self, session_id, request_id, since):
+        """扫描进行中逐帧取图（用户2026-12-11）：返回 (第since帧之后的新帧, 扫描警告, 扫描是否已结束)。不运动。"""
+        r = self._request('/api/v1/sort/frames', dict(session_id=session_id, request_id=request_id, since=since), timeout=60)
+        frames = [(f['joint1'], Frame(frame_id=f['frame_id'], jpeg=base64.b64decode(f['jpeg_base64']),
+                                      image_size=tuple(f['image_size']), joints=f['joints']))
+                  for f in r['frames']]
+        return frames, r.get('warnings', []), r.get('done') is True
+
+    def sort_detections(self, session_id, request_id, per_frame):
+        """per_frame：{frame_id: [BlockDetection]}。开发板识别垃圾桶标记、换算并合并，返回分类场景。不运动。"""
+        frames = [dict(frame_id=fid, detections=[d.to_dict() for d in found]) for fid, found in per_frame.items()]
+        return self._request('/api/v1/sort/detections', dict(session_id=session_id, request_id=request_id,
+                                                             frames=frames), timeout=120)['result']
+
     # ------------------------------------------------------------ 跳舞
     def dance(self, session_id, routine, label=None, confidence=None):
         """触发一套已授权的跳舞动作。request_id 自动生成，用于防止网络重发导致跳两次。"""
@@ -129,6 +158,11 @@ class BoardClient:
     def voice_grasp(self, session_id, text):
         """语音“抓方块”：开发板给出一次性 request_id，之后照常 freeze_frame → submit_block / report_block。不运动。"""
         return self._request('/api/v1/voice/grasp', dict(session_id=session_id, text=text))
+
+    def voice_sort(self, session_id, text):
+        """语音“垃圾分拣”（用户2026-12-15）：开发板给出一次性 request_id，之后照常 sort_scan → sort_frames →
+        sort_detections，开发板扫描并自动分类。本调用不运动。"""
+        return self._request('/api/v1/voice/sort', dict(session_id=session_id, text=text))
 
     # ------------------------------------------------------------ 停止
     def stop(self, session_id=None):

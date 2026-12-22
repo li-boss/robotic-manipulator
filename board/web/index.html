@@ -23,7 +23,7 @@ main{max-width:1600px}
 <a class="navbtn" href="/modes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/></svg>模式</a>
 <a class="navbtn" href="/calibration"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/></svg>标定</a><a class="navbtn" href="/app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>应用</a></nav>
 <main>
-<header class="topbar"><h1>机械臂控制台</h1><span class="pill" id="armMode">连接中</span></header>
+<header class="topbar"><h1>机械臂控制台</h1><span class="pill" id="armMode">连接中</span><span class="pill" id="plannerPill" title="抓放规划由 Mac 还是开发板计算">规划运算：检查中</span></header>
 <p class="muted">网页上的“确定”、姿态按钮、“开始跳舞”、抓放“确认执行”和模式“开启”会让机械臂运动；网页不是硬件急停，已发出的指令无法撤回。</p>
 <div class="dash">
 <div class="col left">
@@ -63,4 +63,4 @@ main{max-width:1600px}
 </div>
 </div>
 <details class="panel"><summary>最近一次审计记录</summary><pre id="armAudit"></pre></details>
-</main><script src="/home_dash.js"></script><script src="/home_ui.js"></script></body></html>
+</main><script src="/home_dash.js"></script><script src="/home_ui.js"></script><script src="/planner_pill.js"></script></body></html>

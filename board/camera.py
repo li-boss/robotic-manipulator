@@ -6,9 +6,23 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+AUTO = "auto"
+STABLE_GLOB = "/dev/v4l/by-id/*-video-index0"
+
+
+def resolve_device(device):
+    """device="auto"：优先用摄像头的固定名字 /dev/v4l/by-id/…-video-index0（USB 断开重连后编号会从
+    video0 变成 video1，固定名字始终指向当前那一个；2026-12-03/04 实测两次因此画面中断），没有再用 /dev/video0。"""
+    if device != AUTO:
+        return device
+    stable = sorted(Path("/dev/v4l/by-id").glob("*-video-index0")) if Path("/dev/v4l/by-id").is_dir() else []
+    return str(stable[0].resolve()) if stable else "/dev/video0"   # 解析成实际的 /dev/videoN 再交给 OpenCV
+
+
 class Camera:
     def __init__(self, device):
-        self.device = device
+        self.requested = device
+        self.device = resolve_device(device)
         self.condition = threading.Condition()
         self.stop = threading.Event()
         self.jpeg = None
@@ -32,6 +46,7 @@ class Camera:
     def capture(self):
         import cv2
         while not self.stop.is_set():
+            self.device = resolve_device(self.requested)   # 每次重连重新查找，断开重连后自动换到新编号
             if not Path(self.device).exists():
                 self.unavailable(f"未检测到 {self.device}，请将 USB 摄像头接入开发板")
                 self.stop.wait(2)

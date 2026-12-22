@@ -13,7 +13,7 @@ import numpy as np
 import arm
 from robot_model import (Robot, MODEL, array, positive, camera_model, rotation,
                            transform, segment_box_distance)
-from robot_model import arm_fingerprint
+from robot_model import arm_fingerprint, COLLISION_MARGIN_DEG
 import cad_geometry
 
 ASSETS = Path(__file__).parent / 'models/manipulation'
@@ -38,7 +38,7 @@ def defaults():
         camera=dict(matrix=None, distortion=None, image_size=[640,480], samples=[],
                     base_to_camera=None, anchor_frame=None,intrinsics_certificate=None),
         board=dict(points_mm=[], origin_in_base_mm=None, yaw_deg=None, anchor_pixels=[]),
-        checks=[], path_validations=[], cad=None,
+        checks=[], path_validations=[], cad=None, target_correction=None,
         model=dict(urdf_sha256=hashlib.sha256(MODEL.read_bytes()).hexdigest(),
             servo_zero_deg=[90]*5, servo_sign=[1]*5, tcp_xyz_mm=None, tcp_rpy_deg=None,
             jaw_axis_tcp=None, collision_radii_mm=None, tool_radius_mm=None,
@@ -225,6 +225,57 @@ def self_scale_offset(cfg,outline,z,angles,size):
 _LOCATE_CACHE={}
 
 
+TARGET_CORRECTION_LIMITS=dict(yaw_deg=8.,radial_mm=30.,radial_side_mm=30.)
+# 用户12-17：侧面实测夹在方块外侧。外推量按偏离正前方(+y)的方位角过渡：
+# ≤SIDE_START_DEG 用 radial_mm，≥SIDE_FULL_DEG 用 radial_side_mm，其间线性；未配置 radial_side_mm 时各方向相同。
+SIDE_START_DEG=30.
+SIDE_FULL_DEG=70.
+
+
+def target_correction(cfg):
+    """用户2026-12-04实测：夹取总偏底座视角右侧1.5～2厘米、偏向底座约0.8厘米。
+    对视觉换算出的桌面坐标绕底座转轴转 yaw_deg（正为逆时针，即往左）并沿径向外推；
+    外推量在正前方为 radial_mm，侧面为 radial_side_mm（用户12-17，见 radial_at）。
+    经验修正，未独立验收；未配置时不修正。"""
+    value=cfg.get('target_correction')
+    if value is None:return None
+    if not isinstance(value,dict) or set(value)-{'yaw_deg','radial_mm','radial_side_mm','source'}:raise ValueError('抓放位置修正格式无效')
+    out={}
+    for key,limit in TARGET_CORRECTION_LIMITS.items():
+        v=value.get(key,value.get('radial_mm',0) if key=='radial_side_mm' else 0)
+        if type(v) not in (int,float) or not math.isfinite(v) or abs(v)>limit:
+            raise ValueError(f'抓放位置修正 {key} 须为不超过±{limit:g}的数')
+        out[key]=float(v)
+    return out
+
+
+def side_angle_deg(xy):
+    """偏离正前方（+y）的方位角绝对值，0～180°。"""
+    return abs(math.degrees(math.atan2(float(xy[0]),float(xy[1]))))
+
+
+def radial_at(c,xy):
+    t=min(1.,max(0.,(side_angle_deg(xy)-SIDE_START_DEG)/(SIDE_FULL_DEG-SIDE_START_DEG)))
+    return c['radial_mm']+(c['radial_side_mm']-c['radial_mm'])*t
+
+
+def apply_correction(cfg,xy):
+    c=target_correction(cfg);xy=np.asarray(xy,float)
+    if c is None:return xy.copy()
+    r=float(np.linalg.norm(xy))
+    if r<1e-6:return xy.copy()
+    a=math.atan2(xy[1],xy[0])+math.radians(c['yaw_deg']);r+=radial_at(c,xy)
+    if r<=0:raise ValueError('抓放位置修正后半径无效')
+    return np.array([r*math.cos(a),r*math.sin(a)])
+
+
+def dynamic_scan_view(target):
+    # 用户12-11：方块分类也可以观察姿态按钮的整数目标为起点（_start_pose_id），定位仍用扫描帧。
+    if isinstance(target.get('_start_pose_id'),str):return True
+    """方块分类扫描目标：定位用扫描帧，起点用另一帧冻结读数（开发板内部生成，网页预览不接受）。"""
+    return isinstance(target,dict) and isinstance(target.get('_start_frame_id'),str)
+
+
 def locate(cfg, target):
     """同一配置与目标的纯计算结果相同；一次规划内多次调用只算一次（返回副本）。"""
     try:key=json.dumps([cfg,target],sort_keys=True,allow_nan=False)
@@ -281,7 +332,11 @@ def _locate(cfg, target):
         if mismatch:raise ValueError('当前标定投影边长与已知方块尺寸不符，请检查点选和相机标定')
     elif mismatch:
         warnings.append(f'当前相机模型把方向线段投影为{length:.1f}毫米，已知方块边长{block[0]:.1f}毫米；模型和成像参数精度未实测，该差异仅作定位诊断，不判定标注错误。方块尺寸仍使用已知值，未自动缩放坐标或修改相机参数。')
+    raw_xy=xyz[:2].copy()
+    xyz[:2]=apply_correction(cfg,raw_xy)   # 用户12-04：视觉坐标经验修正（取物点）
     diagnostics=dict(edge_length_mm=length,expected_edge_length_mm=float(block[0]),warnings=warnings,
+        target_correction=target_correction(cfg),vision_xy_mm=raw_xy.tolist(),
+        correction_radial_mm=None if target_correction(cfg) is None else radial_at(target_correction(cfg),raw_xy),
         projection_source=source,projection_offset_mm=float(projection_offset(cfg) if offset is None else offset),
         fitted_edges_mm=None if fitted is None else [float(v) for v in fitted])
 
@@ -295,7 +350,11 @@ def _locate(cfg, target):
     if dest.get('kind')=='fixed':
         if dest.get('name') not in cfg['destinations']:raise ValueError('固定放置点不存在')
         xy=array(cfg['destinations'][dest['name']],(2,),'固定放置点')
-    elif dest.get('kind')=='pixel':xy=project_to_plane(cfg,dest.get('pixel'),cfg['table_z_mm'],angles,offset)[:2]
+    elif dest.get('kind')=='pixel':xy=apply_correction(cfg,project_to_plane(cfg,dest.get('pixel'),cfg['table_z_mm'],angles,offset)[:2])
+    elif dest.get('kind')=='table_xy':
+        # 方块分类（用户2026-12-03）：放置点是开发板从扫描帧识别垃圾桶标记换算出的桌面坐标。
+        if not dynamic_scan_view(target):raise ValueError('桌面坐标放置点只用于方块分类扫描')
+        xy=apply_correction(cfg,array(dest.get('xy_mm'),(2,),'垃圾桶桌面坐标'))   # 桶中心同样来自视觉换算
     else:raise ValueError('请选择固定点或桌面放置中心')
     if not inside(cfg,xy,np.linalg.norm(block[:2])/2+cfg['max_position_error_mm']):raise ValueError('放置后方块边缘超出区域')
     separation=np.linalg.norm(xy-xyz[:2]);footprint=np.linalg.norm(block[:2])
@@ -409,7 +468,7 @@ class ManipulationRobot(Robot):
         if cad_geometry.dynamic_capture(self.cfg):self.fk(end,True)
         cad=self.cfg.get('cad') is not None
         if cad:
-            margin=self._cad_reach*math.radians(1.25)
+            margin=self._cad_reach*math.radians(COLLISION_MARGIN_DEG)
             for label,pose in (('起始',start),('目标',end)):
                 try:self.collision(pose,carried,margin)
                 except ValueError as exc:raise PathEndpointError(label+'姿态不满足碰撞包络：'+str(exc)) from exc
@@ -440,7 +499,7 @@ class ManipulationRobot(Robot):
         q0=np.asarray(start,float);q1=np.asarray(end,float)
         changed=[i for i in range(5) if end[i]!=start[i]]
         if not changed:return []
-        margin=self._cad_reach*math.radians(1.25)
+        margin=self._cad_reach*math.radians(COLLISION_MARGIN_DEG)
         count=max(1,int(math.ceil(max(abs(q1-q0))/.25)))
         fraction=np.linspace(0,1,count+1)
         self.collision_samples(q0+np.outer(fraction,q1-q0),carried,margin)
@@ -470,7 +529,7 @@ class ManipulationRobot(Robot):
         duration=arm.timing(self.arm)[0];lead=self.BLEND_LEAD_MS/duration
         lag=self.SEND_GAP_MS/duration
         order=[joint-1 for joint,_ in group if joint<=5]
-        margin=self._cad_reach*math.radians(1.25);trials=[]
+        margin=self._cad_reach*math.radians(COLLISION_MARGIN_DEG);trials=[]
         for fraction in (1-1.5*lead,1-lead,1-.5*lead):
             cut=q0+max(fraction,0)*(q1-q0)
             count=max(1,int(math.ceil(max(abs(q2-cut))/.25)))
@@ -485,7 +544,7 @@ class ManipulationRobot(Robot):
         """返回批量指令组：同步直达 → 经零点同步 → 原逐关节路径（每组一个关节）。"""
         if self.cfg.get('cad') is not None:
             if cad_geometry.dynamic_capture(self.cfg):self.fk(end,True)
-            margin=self._cad_reach*math.radians(1.25)
+            margin=self._cad_reach*math.radians(COLLISION_MARGIN_DEG)
             for label,pose in (('起始',start),('目标',end)):
                 try:self.collision(pose,carried,margin)
                 except ValueError as exc:raise PathEndpointError(label+'姿态不满足碰撞包络：'+str(exc)) from exc
@@ -711,6 +770,7 @@ def readiness(cfg,arms,require_path=False):
 
 # 用户2026-11-13要求：随臂抓放连续运动。夹爪开合用时缩短，最后一步之前不停稳、不回读。
 GRIP_MS=800
+GRIP_MISS_MARGIN_DEG=3   # 用户2026-12-18：夹紧目标140°，6号读数≥137°（目标-3°）判定没夹到；140°下实测夹住读132～135°
 
 
 def mark_continuous(plan):
@@ -751,7 +811,12 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
     if dynamic:
         initial=array(target.get('_start_joint_angles'),(6,),'冻结六关节起始读数').tolist()
         checked_snapshot(arms,[dict(id=i,angle=v,read_ok=True) for i,v in enumerate(initial,1)])
-        if initial[:5]!=target.get('_frame_joint_angles'):raise ValueError('起始姿态与冻结相机姿态不符')
+        frame=target.get('_frame_joint_angles')
+        if dynamic_scan_view(target):
+            # 方块分类：方块在某个扫描姿态的画面里定位（投影只用该帧真实读数），起点是回到观察姿态后重新冻结的真实读数。
+            # 用户12-03加了近距离观察姿态，两帧1～5号各自独立使用，不要求相同。
+            array(frame,(5,),'扫描画面六关节读数')
+        elif initial[:5]!=frame:raise ValueError('起始姿态与冻结相机姿态不符')
     else:initial=list(cfg['observation_angles'])+[arms['gripper']['open']]
     current=initial[:5].copy();duration,settle=arm.timing(arms)
     steps=[];poses=[robot.matrices(current)];attachment=None;starts=[];carries=[]
@@ -760,7 +825,7 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
         starts.append(current.copy());carries.append(attachment)
         steps.append(dict(label=label,joints=[[6,arm.angle(arms,6,arms['gripper'][key])]],motion_ms=GRIP_MS if dynamic else duration,settle_ms=settle))
         poses.append(robot.matrices(current))
-    grip_base=None;grip_wrist=None;grip_tilt=None;grip_yaw=None
+    grip_base=None;grip_wrist=None;grip_tilt=None;grip_yaw=None;drop_tilt=None;drop_delta=None
     def append(label,groups):
         nonlocal current
         for group in groups:
@@ -780,7 +845,9 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
             # 保持当前夹爪朝向竖直撤离。
             m,_=robot.fk(current);jaw=m[:3,:3]@robot.jaw_axis;yaw=math.degrees(math.atan2(jaw[1],jaw[0]))
         if guided is not None and q is None:
-            try:groups,end,selected_tilt=guided.move(label,xyz,current,yaw,attachment,held,grip_tilt,force_tilt=label=='下降放置')
+            # 用户12-18：倾斜放置时转移至放置点上方也用放置倾角，下降段只上下移动（实测红色下降段扫掠近桌面）。
+            hint=drop_tilt if label in ('转移至放置点上方','下降放置') and drop_tilt is not None and drop_delta else grip_tilt
+            try:groups,end,selected_tilt=guided.move(label,xyz,current,yaw,attachment,held,hint,force_tilt=label=='下降放置')
             except ValueError:
                 # 撤离时优先保持腕部不转；无合法候选才按原方式求解。
                 if not keep_wrist:raise
@@ -806,12 +873,29 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
     xy=located['xyz_mm'][:2];dest=located['destination_xy_mm']
     pickup=[*xy,z+cfg['grasp_height_mm']];above=[*xy,z+cfg['transfer_height_mm']]
     drop=[*dest,z+cfg['grasp_height_mm']+cfg['release_gap_mm']];dest_above=[*dest,z+cfg['transfer_height_mm']]
-    grip('张开夹爪','open');move('到取物上方',above)
+    grip('张开夹爪','open');move('到取物上方',above);above_q=current.copy()
     if cfg.get('cad') is not None and len(steps)>1 and steps[1]['label']=='到取物上方':
         # 碰撞模型按张开夹爪包络计算，夹爪张开与第一段移动同批下发。
         first=steps.pop(0);poses.pop(1);starts.pop(0);carries.pop(0)
         steps[0].update(label='张开夹爪并到取物上方',joints=steps[0]['joints']+first['joints'])
     grip_tilt=move('接近抓取',pickup);grip('夹持方块','closed')
+    miss_recovery=None
+    if dynamic and guided is not None:
+        # 用户2026-12-18：夹紧目标高于实际夹住方块时的角度，夹紧后读6号；接近夹紧目标即判定没夹到。
+        # 回退步骤（张开→抬回取物上方→回到起点观察姿态）在规划时一并做完整同步扫掠检查，不通过则不启用检测。
+        try:
+            def ints(q):
+                if any(float(v)!=int(v) for v in q):raise ValueError('回退姿态不是整数角度')
+                return [int(v) for v in q]
+            grasp_q=ints(current);above_ints=ints(above_q);home=[arm.angle(arms,j,v) for j,v in enumerate(ints(initial[:5]),1)]
+            recovery=[dict(label='没夹到：张开夹爪',joints=[[6,arm.angle(arms,6,arms['gripper']['open'])]],motion_ms=GRIP_MS,settle_ms=settle)]
+            for label,a,b in (('没夹到：抬回取物上方',grasp_q,above_ints),('没夹到：回到观察姿态',above_ints,home)):
+                if any(x!=y for x,y in zip(a,b)):
+                    for group in robot.grouped_transition(a,b,None):
+                        recovery.append(dict(label=label,joints=[[int(j),arm.angle(arms,int(j),int(v))] for j,v in group],motion_ms=duration,settle_ms=settle))
+            miss_recovery=dict(threshold=arms['gripper']['closed']-GRIP_MISS_MARGIN_DEG,steps=recovery)
+        except ValueError as exc:
+            located['warnings'].append('未启用“没夹到”检测：回退路径未通过检查（'+str(exc)[:80]+'）')
     m,_=robot.fk(current);block_pose=transform([*np.asarray(xy)/1000,(z+block[2]/2)/1000],[0,0,math.radians(located['edge_yaw_deg'])])
     attachment=np.linalg.inv(m)@block_pose;grasp_attachment=attachment.copy()
     base_pose=np.asarray(robot.matrices(current))[1]
@@ -819,15 +903,28 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
     jaw=m[:3,:3]@robot.jaw_axis
     grip_yaw=math.degrees(math.atan2(jaw[1],jaw[0]))
     grip_wrist=current[4]
-    if guided is not None and located['task_mode']=='pick_place':drop=guided.drop_goal(current,m)['xyz']
+    if guided is not None and located['task_mode']=='pick_place':
+        # 用户2026-12-18：平放不可行时允许方块倾斜≤12°放置；采用与预检相同的放置目标。
+        choice=guided.drop_choice(current,m)
+        if choice is None:raise ValueError('该抓取姿态不能在放置点放下方块（平放或倾斜不超过允许值均不可行）')
+        drop,drop_tilt,drop_delta=choice['xyz'],choice['tilt'],choice['delta']
     move('抬升方块',above)
     if located['task_mode']=='pick_place':
         move('转移至放置点上方',dest_above);move('下降放置',drop)
         released_pose=robot.fk(current)[0]@attachment
         placement_error=float(np.linalg.norm(released_pose[:3,3]*1000-np.r_[dest,z+block[2]/2+cfg['release_gap_mm']]))
-        if guided is not None and placement_error>cfg['max_position_error_mm']:
-            raise ValueError('方块释放位置误差'+str(round(placement_error,2))+'毫米超过当前允许值')
-        if np.linalg.norm(released_pose[:3,2]-[0,0,1])>math.sin(math.radians(cfg['max_direction_error_deg'])):
+        height_error=float(released_pose[2,3]*1000-(z+block[2]/2+cfg['release_gap_mm']))
+        if guided is not None:
+            # 用户2026-12-15释放高度限制、2026-12-18放置倾斜≤12°：与预检、下降候选选择同一判定。
+            from manipulation_guided import release_ok,PLACE_TILT_TOLERANCE_DEG
+            ok,release_info=release_ok(cfg,released_pose,dest)
+            if not ok:
+                raise ValueError(f'方块释放时倾斜{release_info["tilt_deg"]:.1f}°、最低角离桌约{release_info["bottom_mm"]:.1f}毫米、'
+                    f'中心位置误差{placement_error:.1f}毫米，超出放置容差（平放或倾斜≤{PLACE_TILT_TOLERANCE_DEG}°）')
+            if not release_info['flat']:
+                located['warnings'].append(f'放置点无法平放：方块释放时倾斜约{release_info["tilt_deg"]:.1f}°（允许≤{PLACE_TILT_TOLERANCE_DEG}°，'
+                    f'夹爪比夹取时多俯仰{drop_delta:+d}°），最低角离桌约{release_info["bottom_mm"]:.1f}毫米；松开后方块会落下摆正，落点可能有偏差。')
+        elif np.linalg.norm(released_pose[:3,2]-[0,0,1])>math.sin(math.radians(cfg['max_direction_error_deg'])):
             raise ValueError('五轴机构无法保持本次方块平放；请选择其他放置点或取物方向')
         grip('释放方块','open');attachment=None
         move('撤离放置点',dest_above,keep_wrist=True)
@@ -860,6 +957,7 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
         arm.timing(dict(arms,motion_ms=s['motion_ms'],settle_ms=s['settle_ms']))
     plan=dict(capture_mode='joint_snapshot_v1' if dynamic else 'fixed_observation',steps=steps)
     return dict(strategy='manipulation',target=located,warnings=located['warnings'],steps=steps,poses=poses,
+        **({'miss_recovery':miss_recovery} if dynamic and guided is not None else {}),
         initial_angles=initial,capture_mode=plan['capture_mode'],
         duration_ms=mark_continuous(plan),
         calibration_version=calibration_version(cfg),model_sha256=robot.digest,
@@ -868,6 +966,10 @@ def _build_plan(cfg,arms,target,require_path,tilt,progress=None,guided=None):
         block_initial_pose=block_pose.tolist(),block_attachment=grasp_attachment.tolist(),
         block_release_pose=released_pose.tolist(),
         placement_error_mm=placement_error if located['task_mode']=='pick_place' else None,
+        release_height_error_mm=height_error if located['task_mode']=='pick_place' and guided is not None else None,
+        release_tilt_deg=release_info['tilt_deg'] if located['task_mode']=='pick_place' and guided is not None else None,
+        release_bottom_mm=release_info['bottom_mm'] if located['task_mode']=='pick_place' and guided is not None else None,
+        release_pitch_offset_deg=drop_delta,
         geometry_source='cad_estimate' if cfg.get('cad') is not None else 'measured',
         approach_tilt_deg=grip_tilt,
         accuracy_verified=cfg.get('cad') is None,
