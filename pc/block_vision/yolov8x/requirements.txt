@@ -1,0 +1,6 @@
+torch==2.7.1
+torchvision==0.22.1
+ultralytics==8.4.183
+numpy==2.2.6
+opencv-python==5.1.0.95
+pillow==12.3.0

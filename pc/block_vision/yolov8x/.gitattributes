@@ -1,0 +1,2 @@
+data/a_blocks/weights/best.pt filter=lfs diff=lfs merge=lfs -text
+configs/a_top_face_hsv.json text eol=lf
